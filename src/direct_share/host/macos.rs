@@ -124,8 +124,9 @@ pub(super) async fn session(
     let child = pair.slave.spawn_command(capture_command(options, desktop.as_ref().map(|d| d.id()).transpose()?)?)?;
     drop(pair.slave);
     eprintln!("YiTerm viewer connected.");
+    let compressed = transport::negotiated(&stream);
     let (mut reader, mut writer) = tokio::io::split(stream);
-    timeout(IO_TIMEOUT, writer.write_all(telemetry::CAPABILITY)).await??;
+    timeout(IO_TIMEOUT, transport::write(&mut writer, compressed, telemetry::CAPABILITY)).await??;
     timeout(IO_TIMEOUT, writer.flush()).await??;
     let (probes, mut replies) = mpsc::channel(2);
     let result = {
@@ -156,7 +157,7 @@ pub(super) async fn session(
                     biased;
                     Some(token) = replies.recv(), if boundary.safe() => {
                         timeout(IO_TIMEOUT, async {
-                            writer.write_all(&telemetry::pong(token)).await?;
+                            transport::write(&mut writer, compressed, &telemetry::pong(token)).await?;
                             writer.flush().await
                         }).await??;
                         continue;
@@ -170,7 +171,7 @@ pub(super) async fn session(
                 };
                 boundary.consume(&buffer[..n]);
                 timeout(IO_TIMEOUT, async {
-                    writer.write_all(&buffer[..n]).await?;
+                    transport::write(&mut writer, compressed, &buffer[..n]).await?;
                     writer.flush().await
                 })
                 .await??;

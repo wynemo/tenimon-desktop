@@ -1,4 +1,6 @@
 use anyhow::Result;
+#[path = "quantize.rs"]
+mod quantize;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use flate2::{Compression, write::ZlibEncoder};
 use std::{
@@ -112,30 +114,7 @@ pub(super) struct Encoded {
     compressed: bool,
 }
 fn encode(mut tile: Tile, quality: usize) -> Result<Encoded> {
-    if quality > 0 {
-        let bits = match quality {
-            1 => [5, 6, 5],
-            2 => [5, 5, 5],
-            3 => [4, 4, 4],
-            _ => [8, 8, 8],
-        };
-        // Preserve flat/UI text tiles even when photographic tiles are quantized.
-        let mut colors = std::collections::HashSet::new();
-        for pixel in tile.rgb.chunks_exact(3) {
-            colors.insert([pixel[0], pixel[1], pixel[2]]);
-            if colors.len() > 128 {
-                break;
-            }
-        }
-        let bits = if colors.len() <= 128 { [8, 8, 8] } else { bits };
-        for pixel in tile.rgb.chunks_exact_mut(3) {
-            for c in 0..3 {
-                let shift = 8 - bits[c];
-                let value = pixel[c] >> shift;
-                pixel[c] = ((u16::from(value) * 255) / ((1u16 << bits[c]) - 1)) as u8;
-            }
-        }
-    }
+    quantize::apply(&mut tile.rgb, tile.w, tile.h, quality);
     // Keep tiny typing/cursor patches cheap; larger patches benefit from a
     // stronger lossless compressor on bandwidth-limited screen links.
     let compression = if tile.rgb.len() >= 12 * 1024 { Compression::new(3) } else { Compression::fast() };

@@ -25,6 +25,7 @@ type HostWorkspace = Option<VirtualDesktop>;
 type HostWorkspace = ();
 
 mod telemetry;
+mod transport;
 
 type ServerStream = tokio_rustls::server::TlsStream<TcpStream>;
 type Stop<'a, F> = std::pin::Pin<&'a mut F>;
@@ -268,9 +269,9 @@ fn config() -> Result<ServerConfig> {
                 vec![CertificateDer::from(cert.to_vec())],
                 PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.to_vec())),
             )?;
-    config.alpn_protocols = vec![ALPN.to_vec()];
+    config.alpn_protocols = vec![transport::ALPN.to_vec(), ALPN.to_vec()];
     #[cfg(target_os = "macos")]
-    config.alpn_protocols.insert(0, DESKTOP_ALPN.to_vec());
+    config.alpn_protocols.splice(0..0, [transport::DESKTOP_ALPN.to_vec(), DESKTOP_ALPN.to_vec()]);
     config.send_tls13_tickets = 0;
     Ok(config)
 }
@@ -304,8 +305,9 @@ async fn serve(
     }
     let setup = async {
         let mut stream = acceptor.accept(socket).await?;
-        let desktop = stream.get_ref().1.alpn_protocol() == Some(DESKTOP_ALPN);
-        ensure!(stream.get_ref().1.alpn_protocol() == Some(ALPN) || desktop,
+        let protocol = stream.get_ref().1.alpn_protocol();
+        let desktop = protocol == Some(DESKTOP_ALPN) || protocol == Some(transport::DESKTOP_ALPN);
+        ensure!(protocol == Some(ALPN) || protocol == Some(transport::ALPN) || desktop,
                 "Incompatible YiTerm sharing protocol");
         ensure!(!desktop || cfg!(target_os = "macos"), "Virtual desktop requires macOS");
         ensure!(!desktop || (options.share_window.is_none() && options.share_display.is_none()),
@@ -326,6 +328,8 @@ async fn serve(
         result = timeout(IO_TIMEOUT, setup) => result??,
     };
     #[cfg(target_os = "macos")]
+    let compressed = transport::negotiated(&stream);
+    #[cfg(target_os = "macos")]
     let result = {
         let prepared = (|| -> Result<()> {
             if let Some(requested) = desktop_size {
@@ -339,7 +343,7 @@ async fn serve(
                 *workspace = None;
             }
             let message = format!("\r\nYiTerm virtual desktop: {error:#}\r\n");
-            let _ = timeout(IO_TIMEOUT, stream.write_all(message.as_bytes())).await;
+            let _ = timeout(IO_TIMEOUT, transport::write(&mut stream, compressed, message.as_bytes())).await;
             let _ = timeout(IO_TIMEOUT, stream.shutdown()).await;
             return Err(error);
         }

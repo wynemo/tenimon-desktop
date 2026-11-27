@@ -17,8 +17,9 @@ pub(super) async fn session(
     let worker = tokio::task::spawn_blocking(move || {
         platform::stream(&options, size_updates, events, &output)
     });
+    let compressed = transport::negotiated(&stream);
     let (mut reader, mut writer) = tokio::io::split(stream);
-    timeout(IO_TIMEOUT, writer.write_all(telemetry::CAPABILITY)).await??;
+    timeout(IO_TIMEOUT, transport::write(&mut writer, compressed, telemetry::CAPABILITY)).await??;
     let (probes, mut replies) = mpsc::channel(2);
     eprintln!("YiTerm viewer connected.");
     let result = {
@@ -42,7 +43,7 @@ pub(super) async fn session(
                     frame = frames.recv() => match frame { Some(frame) => frame, None => break },
                 };
                 timeout(IO_TIMEOUT, async {
-                    writer.write_all(&frame).await?;
+                    transport::write(&mut writer, compressed, &frame).await?;
                     writer.flush().await
                 })
                 .await??;
@@ -68,11 +69,9 @@ pub(super) async fn session(
                     .chars()
                     .filter(|c| !c.is_control())
                     .collect();
-                writer
-                    .write_all(b"\x1b_Ga=d,d=A,q=2;\x1b\\\x1b[?1049l")
+                transport::write(&mut writer, compressed, b"\x1b_Ga=d,d=A,q=2;\x1b\\\x1b[?1049l")
                     .await?;
-                writer
-                    .write_all(format!("\r\n{message}\r\n").as_bytes())
+                transport::write(&mut writer, compressed, format!("\r\n{message}\r\n").as_bytes())
                     .await?;
                 writer.flush().await?;
             }
