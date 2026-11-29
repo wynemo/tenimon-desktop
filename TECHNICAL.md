@@ -905,7 +905,7 @@ macOS 使用透明标题栏，将窗口控制按钮和侧栏工具行合并，�
 
 普通 YiTerm 观看端继续使用 `yiterm-screen/1`；Tenimon 标准连接也使用此既有协议，可连接 Windows、Linux X11 或 Mac 服务端。没有 Windows 专用网络协议，Windows 管理员共享的锁屏解锁逻辑沿用原实现。
 
-Mac 虚拟屏是 Tenimon 中显式开启的可选扩展，使用 TLS ALPN `tenimon-desktop/1`。启动入口仍为 `yiterm --share-screen --share-listen IP:PORT`，该连接不要指定 `--share-display` 或 `--share-window`。它不会先共享实体屏，也不会在失败时退回实体屏。
+Mac 虚拟屏是 Tenimon 中显式开启的可选扩展，使用 TLS ALPN `tenimon-desktop/1`。启动入口仍为 `yiterm --share-screen --share-listen IP:PORT`，该连接不要指定 `--share-display` 或 `--share-window`。自有虚拟屏默认镜像原来的 Mac 主屏；镜像建立失败会明确报错，不切换为独立空白扩展桌面。
 
 ### 协议与尺寸
 
@@ -915,13 +915,13 @@ Mac 虚拟屏是 Tenimon 中显式开启的可选扩展，使用 TLS ALPN `tenim
 
 `src/direct_share/host/virtual_desktop.rs` 启动同一 YiTerm 二进制的内部辅助入口。`native/VirtualDisplay.m` 在独立进程里运行 `dispatch_main`，通过私有 stdin/stdout JSON 接收尺寸请求，在主队列创建、调整并异步等待虚拟屏注册。监听进程在客户端断线后仍持有辅助进程，重连复用虚拟屏；停止共享或退出监听进程才关闭管道、释放虚拟屏，超时结束辅助进程。它不是另一个用户登录会话。
 
-该结构参考 `mymosh/cindy/apps/desktop/native/remote-desktop/macos-viewer-display.m`，没有复制将实体屏镜像到虚拟屏的操作。显示器描述符使用不同的非零序列号及完整色度参数。接口参考 Chromium： https://raw.githubusercontent.com/chromium/chromium/main/ui/display/mac/test/virtual_display_util_mac.mm 。系统不支持私有接口时明确报错。
+该结构参考 `mymosh/cindy/apps/desktop/native/remote-desktop/macos-viewer-display.m`。镜像方向为自有虚拟屏跟随原主屏，实体屏不会被设置成虚拟屏的从屏。显示器描述符使用不同的非零序列号及完整色度参数。接口参考 Chromium： https://raw.githubusercontent.com/chromium/chromium/main/ui/display/mac/test/virtual_display_util_mac.mm 。系统不支持私有接口时明确报错。
 
 ### 模式与原桌面保护
 
 添加模式后，通过系统枚举结果显式选中匹配的虚拟屏模式；不支持精确尺寸时选择最接近的有效模式，等待读回和布局确认后继续，日志打印实际尺寸。初次 HiDPI 注册失败时可尝试同样逻辑尺寸的 1 倍模式。模式操作仅限自己创建的虚拟屏。
 
-创建／调整前保存原主屏和原屏位置。如果系统自动把新虚拟屏设为主屏，在同一布局事务里恢复原主屏和原排列，将虚拟屏放到旁边；不设置原屏分辨率，不单独移动镜像从屏。系统原本只有型号为 `virt` 的无头占位屏时，允许新虚拟屏作为主屏。原有应用窗口不自动搬入或复制到虚拟屏。
+创建／调整前保存原主屏和原屏位置。如果系统自动把新虚拟屏设为主屏，在同一布局事务里恢复原主屏和原排列，将自有虚拟屏设置为原主屏的镜像从屏；不设置实体屏分辨率，不改变其他实体屏的镜像关系。系统原本只有型号为 `virt` 的无头占位屏时，允许新虚拟屏作为主屏。应用窗口保留原位置，虚拟屏显示主屏的镜像内容。镜像从屏 online 但不独立 active，ScreenCaptureKit 和输入坐标都通过 `CGDisplayMirrorsDisplay` 解析到主屏。采集保留 Retina 像素尺寸，未改变的视口尺寸更新不重配采集。
 
 释放虚拟屏时 macOS 可能将其中的窗口移回实体屏，因此普通断线时保留服务端运行，不要以重启服务端代替客户端重连。锁屏解锁沿用当前已登录控制台用户的原有流程，不支持开机登录或 FileVault。
 
@@ -1005,6 +1005,10 @@ Tailcat helper 的屏幕转发在任何方向 EOF 后关闭双方，不保留通
 不以 alpha/填充字节变化触发传输。缓存图片位置保留裁剪后的实际坐标，缩放布局时复用。
 启用 ACK 时由两个在途帧限制积压，不再因一次慢写入持续下调发送帧率。
 采集日志每五秒记录累计图像字节、瓦片数、编码发送耗时和未确认帧数，便于实机比较。
+
+原生画布模式只上传变化瓦片内部 RGB 差异的最小包围矩形；首帧、源尺寸变化和颜色质量变化仍全量建立基准。比较忽略 alpha／填充字节，不改分辨率或颜色质量。源网格按图像像素尺寸固定，缓存每个图片 ID 最近补丁的真实坐标；普通视口布局变化只重放原坐标，不重传整屏。普通 Kitty 终端模式继续替换完整瓦片。
+
+每五秒的 `Screen stream image counters` 额外记录 `candidate_pixels`（旧整块发送方案会上传的像素）、`uploaded_pixels`（实际矩形像素）、`changed_pixels`（实际改变的 RGB 像素）和 `crop_saved_percent`。这些按同一批真实采集帧计数；`image_kib_per_second` 是实际 Base64 图像载荷速率，不包含外层传输压缩与网络开销。
 
 大于等于 12 KiB 的原始 RGB 补丁采用 zlib level 3 无损压缩，小补丁保留快速压缩。
 Mac 采集输出使用 16 KiB 有界缓冲，仍在每个编码批次与控制回复后 flush；

@@ -96,15 +96,47 @@ pub(super) struct Tile {
     rows: usize,
     w: usize,
     h: usize,
-    canvas: Option<[usize; 4]>,
+    pub(super) canvas: Option<[usize; 4]>,
     pub rgb: Vec<u8>,
 }
+pub(super) struct CaptureDamage {
+    pub candidate_pixels: usize,
+    pub uploaded_pixels: usize,
+    pub changed_pixels: usize,
+}
 impl Tile {
-    pub fn capture(&mut self, frame: &Frame) {
-        // Uploads replace the image ID rather than compositing onto its old pixels.
-        // Keep the complete tile so unchanged pixels survive every replacement.
-        let (x, y) = self.canvas.map_or((0, 0), |c| (c[2], c[3]));
+    pub fn capture(&mut self, frame: &Frame, previous: Option<&Frame>) -> CaptureDamage {
+        let candidate_pixels = self.w * self.h;
+        let (mut x, mut y) = self.canvas.map_or((0, 0), |c| (c[2], c[3]));
+        let mut changed_pixels = candidate_pixels;
+        // Only native canvas placements composite into a persistent desktop.
+        // Ordinary Kitty placements replace their whole image and stay intact.
+        if let (Some(canvas), Some(old)) = (self.canvas, previous) {
+            if old.w == frame.w && old.h == frame.h {
+                let (mut left, mut top, mut right, mut bottom) = (self.w, self.h, 0, 0);
+                changed_pixels = 0;
+                for dy in 0..self.h {
+                    let row = ((y + dy) * frame.w + x) * 4;
+                    let end = row + self.w * 4;
+                    if old.pixels[row..end] == frame.pixels[row..end] { continue; }
+                    for dx in 0..self.w {
+                        let offset = row + dx * 4;
+                        if old.pixels[offset..offset + 3] != frame.pixels[offset..offset + 3] {
+                            changed_pixels += 1;
+                            left = left.min(dx); top = top.min(dy);
+                            right = right.max(dx + 1); bottom = bottom.max(dy + 1);
+                        }
+                    }
+                }
+                if right > left && bottom > top {
+                    x += left; y += top;
+                    self.w = right - left; self.h = bottom - top;
+                    self.canvas = Some([canvas[0], canvas[1], x, y]);
+                }
+            }
+        }
         self.rgb = frame.tile_rgb(x, y, self.w, self.h);
+        CaptureDamage { candidate_pixels, uploaded_pixels: self.w * self.h, changed_pixels }
     }
 }
 

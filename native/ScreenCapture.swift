@@ -75,13 +75,13 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
         var content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
         let virtualID = value("--virtual-display-id").flatMap(UInt32.init)
         if let virtualID {
-            for _ in 0..<20 where !content.displays.contains(where: { $0.displayID == virtualID }) {
+            for _ in 0..<20 where !content.displays.contains(where: { $0.displayID == captureSourceID(virtualID) }) {
                 try await Task.sleep(nanoseconds: 100_000_000)
                 guard !Task.isCancelled else { return }
                 content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
             }
-            guard CGDisplayVendorNumber(virtualID) == 0x5949,
-                  content.displays.contains(where: { $0.displayID == virtualID }),
+            guard CGDisplayVendorNumber(virtualID) == 0x5949, CGDisplayIsOnline(virtualID) != 0,
+                  content.displays.contains(where: { $0.displayID == captureSourceID(virtualID) }),
                   value("--display").flatMap(UInt32.init) == virtualID else {
                 throw CaptureFailure(message: "The iPad virtual display is unavailable; physical display capture was not started")
             }
@@ -118,9 +118,10 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
             width = max(1, Int(window.frame.width * pixelScale)); height = max(1, Int(window.frame.height * pixelScale))
         } else {
             let id = value("--display").flatMap(UInt32.init)
-            guard let display = content.displays.first(where: { id == nil || $0.displayID == id }) else { throw CaptureFailure(message: "No available display / active desktop session") }
+            let captureID = id.map { captureSourceID($0) }
+            guard let display = content.displays.first(where: { captureID == nil || $0.displayID == captureID }) else { throw CaptureFailure(message: "No available display / active desktop session") }
             filter = SCContentFilter(display: display, excludingWindows: [])
-            selectedDisplay = display.displayID
+            selectedDisplay = id ?? display.displayID
             width = CGDisplayPixelsWide(display.displayID); height = CGDisplayPixelsHigh(display.displayID)
         }
         if #available(macOS 14.0, *) {
@@ -173,7 +174,7 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
                         let sources = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
                         guard !Task.isCancelled && !stopping else { break }
                         let filter: SCContentFilter
-                        if let id = capture.displayID, let source = sources.displays.first(where: { $0.displayID == id }) {
+                        if let id = capture.displayID, let source = sources.displays.first(where: { $0.displayID == captureSourceID(id) }) {
                             filter = SCContentFilter(display: source, excludingWindows: [])
                         } else if let id = capture.windowID, let source = sources.windows.first(where: { $0.windowID == id }) {
                             filter = SCContentFilter(desktopIndependentWindow: source)
@@ -301,8 +302,9 @@ private func applyPointer(_ x:Double,_ y:Double,_ button:Int32,_ phase:Int32,_ m
         }
         let bounds: CGRect
         if let display = capture.displayID {
-            guard CGDisplayIsActive(display) != 0 else { return }
-            bounds = CGDisplayBounds(display)
+            let source = captureSourceID(display)
+            guard CGDisplayIsActive(source) != 0 else { return }
+            bounds = CGDisplayBounds(source)
         } else if let id = capture.windowID, let pid = capture.windowPID {
             guard let infos = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]],
                   let info = infos.first, let dict = info[kCGWindowBounds as String] as? [String: Any],

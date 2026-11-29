@@ -108,6 +108,7 @@ struct Renderer {
     previous: Option<Frame>,
     previous_view: Option<View>,
     previous_grid: (usize, usize),
+    cached_placements: Vec<Option<[usize; 4]>>,
 }
 
 impl Renderer {
@@ -117,6 +118,7 @@ impl Renderer {
             previous: None,
             previous_view: None,
             previous_grid: (0, 0),
+            cached_placements: Vec::new(),
         }
     }
 
@@ -129,7 +131,7 @@ impl Renderer {
     ) -> Result<()> {
         let (w, h) = view.source;
         let grid = if view.canvas {
-            layout(view.cells.0.min(w), view.cells.1.min(h))
+            layout(w, h)
         } else {
             (1, 1)
         };
@@ -144,6 +146,8 @@ impl Renderer {
         if reset {
             delete(&mut out, self.previous_grid.0 * self.previous_grid.1)?;
             self.previous = None;
+            self.cached_placements.clear();
+            self.cached_placements.resize(nx * ny, None);
         }
         let dirty = dirty_tiles(&frame, self.previous.as_ref(), grid);
         let mut batch = Vec::with_capacity(4);
@@ -160,12 +164,14 @@ impl Renderer {
                 view.canvas,
             );
             if needs_encoding {
-                tile.capture(&frame);
+                tile.capture(&frame, self.previous.as_ref());
+                self.cached_placements[index] = tile.canvas;
                 batch.push(tile);
                 if batch.len() == 4 {
                     self.flush(&mut batch, quality, &mut out, output)?;
                 }
             } else if moved {
+                tile.canvas = self.cached_placements[index];
                 place(&mut out, &tile)?;
             }
         }

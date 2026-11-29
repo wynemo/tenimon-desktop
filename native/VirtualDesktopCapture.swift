@@ -2,6 +2,13 @@ import AppKit
 import CoreGraphics
 import ScreenCaptureKit
 
+// A mirror follower is online but not independently drawable. Resolve the
+// actual drawing source for capture and input, retaining the owned virtual ID.
+func captureSourceID(_ display: CGDirectDisplayID) -> CGDirectDisplayID {
+    let source = CGDisplayMirrorsDisplay(display)
+    return source == kCGNullDirectDisplay ? display : source
+}
+
 // The listener owns the virtual display. Its capture child only follows that
 // display's dimensions; it never configures a physical display.
 @available(macOS 13.0, *)
@@ -26,19 +33,22 @@ final class VirtualDesktopCapture {
             do {
                 let sources = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
                 guard !Task.isCancelled, !stopping,
-                      let source = sources.displays.first(where: { $0.displayID == id }) else { return }
+                      let source = sources.displays.first(where: { $0.displayID == captureSourceID(id) }) else { return }
                 let filter = SCContentFilter(display: source, excludingWindows: [])
                 let w: Double, h: Double
                 if #available(macOS 14.0, *) {
                     w = filter.contentRect.width * Double(filter.pointPixelScale)
                     h = filter.contentRect.height * Double(filter.pointPixelScale)
                 } else {
-                    guard let mode = CGDisplayCopyDisplayMode(id) else { return }
+                    guard let mode = CGDisplayCopyDisplayMode(captureSourceID(id)) else { return }
                     w = Double(mode.pixelWidth); h = Double(mode.pixelHeight)
                 }
                 guard w > 0, h > 0, w <= 3840, h <= 3840 else {
                     throw CaptureFailure(message: "Virtual display exceeds the capture memory budget")
                 }
+                // Viewport changes must not repeatedly restart an unchanged
+                // mirror source or downgrade its Retina capture dimensions.
+                if configuration.width == Int(w), configuration.height == Int(h) { return }
                 configuration.width = Int(w); configuration.height = Int(h)
                 try await stream.updateContentFilter(filter)
                 try await stream.updateConfiguration(configuration)

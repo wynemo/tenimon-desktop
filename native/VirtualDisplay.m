@@ -8,7 +8,7 @@
 #include <math.h>
 
 // Runtime-checked CoreGraphics SPI, following Cindy's standalone display owner.
-// Unlike its mirroring prototype, only the newly created extended screen is configured.
+// The owned virtual display follows the existing main display by default.
 @interface NSObject (YiTermVirtualDisplayAPI)
 - (id)initWithDescriptor:(id)descriptor;
 - (id)initWithWidth:(unsigned int)width height:(unsigned int)height refreshRate:(double)rate;
@@ -93,7 +93,21 @@ static BOOL applySize(void) {
     if (!mode || !settings) return NO;
     [settings setValue:@(owner.density == 2) forKey:@"hiDPI"];
     [settings setValue:@0 forKey:@"rotation"];
-    [settings setValue:@[mode] forKey:@"modes"];
+    NSMutableArray *modes = [NSMutableArray arrayWithObject:mode];
+    // Advertise the master's existing logical mode so creating the mirror
+    // does not require selecting a lower-resolution mode on a physical screen.
+    CGDisplayModeRef source = owner.headless ? NULL : CGDisplayCopyDisplayMode(owner.originalMain);
+    if (source) {
+        size_t w = CGDisplayModeGetWidth(source), h = CGDisplayModeGetHeight(source);
+        if (w && h && w * owner.density <= 3840 && h * owner.density <= 3840 &&
+            (w != owner.width || h != owner.height)) {
+            id mirror = [[NSClassFromString(@"CGVirtualDisplayMode") alloc]
+                         initWithWidth:(unsigned int)w height:(unsigned int)h refreshRate:60];
+            if (mirror) [modes insertObject:mirror atIndex:0];
+        }
+        CGDisplayModeRelease(source);
+    }
+    [settings setValue:modes forKey:@"modes"];
     return [owner.display applySettings:settings];
 }
 
@@ -173,7 +187,7 @@ static BOOL createDisplay(void) {
     return owner.display && applySize();
 }
 
-static BOOL arrange(CGDirectDisplayID display) {
+static BOOL arrangeExtended(CGDirectDisplayID display) {
     // macOS's 'virt' placeholder is not a physical screen. A headless Mac
     // naturally makes its first real virtual display primary.
     if (owner.headless && CGMainDisplayID() == display && !CGDisplayIsInMirrorSet(display)) return YES;
@@ -226,6 +240,38 @@ static BOOL arrange(CGDirectDisplayID display) {
     return NO; // Observe asynchronous layout completion on a later main-queue turn.
 }
 
+// Mirror the virtual follower to the saved physical main display. Never
+// reverse this relationship or make a physical screen follow the virtual one.
+static BOOL arrange(CGDirectDisplayID display) {
+    if (owner.headless) return arrangeExtended(display);
+    if (!owner.originalMain || !registered(owner.originalMain) || display == owner.originalMain) {
+        owner.stage = @"original main display is unavailable";
+        return NO;
+    }
+    if (CGMainDisplayID() == owner.originalMain &&
+        CGDisplayMirrorsDisplay(display) == owner.originalMain) return YES;
+    CGDisplayConfigRef configuration = NULL;
+    owner.stage = @"begin virtual display mirroring";
+    owner.lastError = CGBeginDisplayConfiguration(&configuration);
+    if (owner.lastError != kCGErrorSuccess) return NO;
+    if (CGMainDisplayID() != owner.originalMain) {
+        owner.lastError = CGConfigureDisplayOrigin(configuration, owner.originalMain, 0, 0);
+        for (NSDictionary *saved in owner.originalLayout) {
+            if (owner.lastError != kCGErrorSuccess) break;
+            CGDirectDisplayID id = [saved[@"id"] unsignedIntValue];
+            if (id == owner.originalMain || !registered(id) || CGDisplayMirrorsDisplay(id)) continue;
+            owner.lastError = CGConfigureDisplayOrigin(configuration, id, [saved[@"x"] intValue], [saved[@"y"] intValue]);
+        }
+    }
+    if (owner.lastError == kCGErrorSuccess) {
+        owner.stage = @"mirror virtual display to main display";
+        owner.lastError = CGConfigureDisplayMirrorOfDisplay(configuration, display, owner.originalMain);
+    }
+    if (owner.lastError != kCGErrorSuccess) { CGCancelDisplayConfiguration(configuration); return NO; }
+    owner.lastError = CGCompleteDisplayConfiguration(configuration, kCGConfigureForSession);
+    return NO; // Confirm the real WindowServer relationship on the next poll.
+}
+
 static void pollDisplay(void) {
     if (!owner.busy) return;
     @try {
@@ -241,6 +287,9 @@ static void pollDisplay(void) {
             if (CFAbsoluteTimeGetCurrent() >= owner.deadline) { fail(owner.stage); return; }
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ pollDisplay(); });
             return;
+        }
+        if (hasGeometry && !owner.headless && CGDisplayMirrorsDisplay(display) == owner.originalMain) {
+            complete(display, !correctMode); return;
         }
         if (hasGeometry && correctMode && arrange(display)) { complete(display, NO); return; }
         if (owner.choseNearest && hasGeometry && fabs(bounds.size.width - owner.selectedWidth) < 1
@@ -333,6 +382,12 @@ static void request(NSDictionary *command) {
             owner.right = (int32_t)right; owner.rightY = (int32_t)rightY;
             if (owner.initial) {
                 owner.density = scale >= 150 ? 2 : 1;
+                CGDisplayModeRef mainMode = owner.headless ? NULL : CGDisplayCopyDisplayMode(owner.originalMain);
+                if (mainMode) {
+                    size_t logical = CGDisplayModeGetWidth(mainMode);
+                    owner.density = logical && CGDisplayModeGetPixelWidth(mainMode) >= logical * 2 ? 2 : 1;
+                    CGDisplayModeRelease(mainMode);
+                }
                 if (owner.headless) fprintf(stderr, "YiTerm: headless macOS placeholder; owned virtual display may be primary\n");
             }
         }

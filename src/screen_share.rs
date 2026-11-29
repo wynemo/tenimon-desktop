@@ -603,6 +603,7 @@ mod macos {
         let mut last_query = Instant::now();
         let mut queried_terminal_size = geometry(None, None, None, None)?;
         let mut previous: Option<Arc<Frame>> = None;
+        let mut cached_placements = Vec::new();
         let mut current: Option<Arc<Frame>> = None;
         let mut old_geometry = (0, 0);
         let mut old_origin = (0, 0);
@@ -630,6 +631,12 @@ mod macos {
         let mut acknowledgment_baseline = 0usize;
         let mut stats_sequence = 0usize;
         let mut stats_bytes = 0usize;
+        let mut total_candidate_pixels = 0usize;
+        let mut total_uploaded_pixels = 0usize;
+        let mut total_changed_pixels = 0usize;
+        let mut stats_candidate_pixels = 0usize;
+        let mut stats_uploaded_pixels = 0usize;
+        let mut stats_changed_pixels = 0usize;
         let input_pump = InputPump::new(o.share_read_only);
         let mut source: Option<Arc<Frame>> = None;
         let mut unlock_wait: Option<Instant> = None;
@@ -762,7 +769,7 @@ mod macos {
                     input.grid,
                 )?;
                 let canvas = input.canvas == Some(true);
-                let grid = if canvas { layout(geo.0, geo.1) } else { (1, 1) };
+                let grid = if canvas { layout(frame.w, frame.h) } else { (1, 1) };
                 let (available_cols, available_rows) = geometry(None, None, None, input.grid)?;
                 let origin = (
                     available_cols.saturating_sub(geo.0) / 2,
@@ -798,45 +805,18 @@ mod macos {
                     continue;
                 }
                 let started = Instant::now();
+                out.write_all(b"\x1b[?2026h")?;
                 if reset {
                     delete(&mut out, count)?;
                     previous = None;
+                    cached_placements.clear();
+                    cached_placements.resize(grid.0 * grid.1, None);
                 }
                 old_geometry = geo;
                 old_origin = origin;
                 old_grid = grid;
                 old_canvas = canvas;
                 let (nx, ny) = grid;
-                if layout_changed && !new_frame && !reset {
-                    // A pure viewport resize only reuses cached image IDs.
-                    let mut placements = Vec::with_capacity(nx * ny * 64);
-                    placements.extend_from_slice(b"\x1b[?2026h");
-                    for iy in 0..ny {
-                        for ix in 0..nx {
-                            let patch_id = iy * nx + ix + 1;
-                            let tile = tile_layout(
-                                patch_id,
-                                ix,
-                                iy,
-                                grid,
-                                geo,
-                                origin,
-                                (frame.w, frame.h),
-                                canvas,
-                            );
-                            place(&mut placements, &tile)?;
-                        }
-                    }
-                    placements.extend_from_slice(b"\x1b[?2026l");
-                    out.write_all(&placements)?;
-                    out.flush()?;
-                    let mut view = input_pump.view.lock().unwrap();
-                    view.geo = geo;
-                    view.source = (frame.w, frame.h);
-                    view.origin = origin;
-                    view.ready = true;
-                    continue;
-                }
                 let dirty_tiles = dirty_tiles(frame, previous.as_deref(), grid);
                 let mut tiles = Vec::new();
                 let mut id = 0;
@@ -853,7 +833,7 @@ mod macos {
                         let dirty = dirty_tiles[iy * nx + ix];
                         if !dirty {
                             if layout_changed {
-                                let tile = tile_layout(
+                                let mut tile = tile_layout(
                                     id,
                                     ix,
                                     iy,
@@ -863,20 +843,22 @@ mod macos {
                                     (frame.w, frame.h),
                                     canvas,
                                 );
+                                tile.canvas = cached_placements[id - 1];
                                 place(&mut out, &tile)?;
                             }
                             continue;
                         }
                         let mut tile =
                             tile_layout(id, ix, iy, grid, geo, origin, (frame.w, frame.h), canvas);
-                        tile.capture(frame);
+                        let damage = tile.capture(frame, previous.as_deref());
+                        total_candidate_pixels += damage.candidate_pixels;
+                        total_uploaded_pixels += damage.uploaded_pixels;
+                        total_changed_pixels += damage.changed_pixels;
+                        cached_placements[id - 1] = tile.canvas;
                         tiles.push(tile);
                     }
                 }
                 count = id;
-                // Present a captured frame atomically. Intermediate worker batches
-                // must not force the viewer to snapshot the full canvas 32 times.
-                out.write_all(b"\x1b[?2026h")?;
                 // At most four workers and four compressed tiles resident at once.
                 for batch in tiles.chunks_mut(4) {
                     let encoded = encoders.batch(batch, quality)?;
@@ -929,7 +911,12 @@ mod macos {
                     let seconds = last_stats.elapsed().as_secs_f64();
                     let sent_fps = frame_sequence.saturating_sub(stats_sequence) as f64 / seconds;
                     let image_kib_per_second = total_bytes.saturating_sub(stats_bytes) as f64 / seconds / 1024.0;
+                    let candidate_pixels = total_candidate_pixels.saturating_sub(stats_candidate_pixels);
+                    let uploaded_pixels = total_uploaded_pixels.saturating_sub(stats_uploaded_pixels);
+                    let changed_pixels = total_changed_pixels.saturating_sub(stats_changed_pixels);
                     tracing::info!(width=frame.w, height=frame.h, canvas,
+                        candidate_pixels, uploaded_pixels, changed_pixels,
+                        crop_saved_percent=if candidate_pixels == 0 { 0.0 } else { 100.0 * (1.0 - uploaded_pixels as f64 / candidate_pixels as f64) },
                         total_image_bytes=total_bytes, total_tiles,
                         last_dirty_tiles=tiles.len(), reset, layout_changed, fps, sent_fps, image_kib_per_second,
                         encode_write_ms=elapsed.as_millis() as u64,
@@ -942,6 +929,9 @@ mod macos {
                     ); }
                     stats_sequence = frame_sequence;
                     stats_bytes = total_bytes;
+                    stats_candidate_pixels = total_candidate_pixels;
+                    stats_uploaded_pixels = total_uploaded_pixels;
+                    stats_changed_pixels = total_changed_pixels;
                     last_stats = Instant::now();
                 }
                 // Encoding time belongs to the frame interval, rather than
