@@ -33,6 +33,7 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
     var windowID: CGWindowID?
     var windowPID: pid_t?
     var controlEnabled = false
+    var displayActivity: ScreenSharingActivity?
     var sourceAspect = 1.0
     var heldButtons = Set<Int32>()
     var lastPointer = CGPoint.zero
@@ -145,6 +146,7 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
         config.queueDepth = 3; config.showsCursor = !control; config.capturesAudio = false
         if #available(macOS 14.0, *) { config.scalesToFit = true; config.preservesAspectRatio = true; config.ignoreShadowsSingleWindow = true }
         let capture = Capture()
+        if control { capture.displayActivity = try ScreenSharingActivity() }
         capture.displayID = selectedDisplay; capture.windowID = selectedWindow; capture.windowPID = selectedPID; capture.controlEnabled = control
         capture.isVirtualDisplay = virtualID != nil
         capture.sourceAspect = Double(width) / Double(height)
@@ -247,6 +249,7 @@ public func stopCapture() {
             captureTask = nil
             if #available(macOS 13.0, *), let capture = activeCapture as? Capture {
                 releasePointer(capture)
+                capture.displayActivity = nil
                 try? await capture.stream?.stopCapture()
                 capture.virtualDesktopCapture.cancel()
                 capture.queue.sync {} // Drain frame callbacks before Rust releases their context.

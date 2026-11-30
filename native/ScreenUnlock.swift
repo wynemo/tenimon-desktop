@@ -204,3 +204,17 @@ public func captureUnlock(_ bytes: UnsafePointer<UInt8>, _ length: Int, _ cancel
     }
     return Thread.isMainThread ? body() : DispatchQueue.main.sync(execute: body)
 }
+
+// A control viewer must retain display wakefulness after manual unlock. A
+// UserIsActive tickle alone can expire after ten seconds on a sleeping Mac.
+final class ScreenSharingActivity {
+    private var assertion: IOPMAssertionID = 0
+    init() throws {
+        guard IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
+            IOPMAssertionLevel(kIOPMAssertionLevelOn), "YiTerm active control session" as CFString,
+            &assertion) == kIOReturnSuccess else {
+            throw CaptureFailure(message: "Cannot keep the display awake for remote control")
+        }
+    }
+    deinit { IOPMAssertionRelease(assertion) }
+}
