@@ -361,6 +361,7 @@ mod macos {
         focused: bool,
         ready: bool,
         canvas: Option<bool>,
+        canvas_patches: bool,
         stream_quality: Option<[usize; 4]>,
         acknowledged_frame: usize,
         source: (usize, usize),
@@ -453,6 +454,9 @@ mod macos {
                                 }
                                 Event::StreamQuality(requested) => {
                                     v.lock().unwrap().stream_quality = Some(requested);
+                                }
+                                Event::CanvasPatches(supported) => {
+                                    v.lock().unwrap().canvas_patches = supported;
                                 }
                                 Event::Canvas(supported) => {
                                     v.lock().unwrap().canvas = Some(supported)
@@ -610,6 +614,7 @@ mod macos {
         let mut count = 0;
         let mut old_grid = (0, 0);
         let mut old_canvas = false;
+        let mut old_canvas_patches = false;
         let fixed = match o.share_quality.as_deref().unwrap_or("lossless") {
             "auto" => None,
             "565" => Some(1),
@@ -769,6 +774,7 @@ mod macos {
                     input.grid,
                 )?;
                 let canvas = input.canvas == Some(true);
+                let canvas_patches = canvas && input.canvas_patches;
                 let grid = if canvas { layout(frame.w, frame.h) } else { (1, 1) };
                 let (available_cols, available_rows) = geometry(None, None, None, input.grid)?;
                 let origin = (
@@ -792,6 +798,7 @@ mod macos {
                     );
                 }
                 let reset = canvas != old_canvas
+                    || canvas_patches != old_canvas_patches
                     || grid != old_grid
                     || previous
                         .as_ref()
@@ -816,6 +823,7 @@ mod macos {
                 old_origin = origin;
                 old_grid = grid;
                 old_canvas = canvas;
+                old_canvas_patches = canvas_patches;
                 let (nx, ny) = grid;
                 let dirty_tiles = dirty_tiles(frame, previous.as_deref(), grid);
                 let mut tiles = Vec::new();
@@ -850,7 +858,7 @@ mod macos {
                         }
                         let mut tile =
                             tile_layout(id, ix, iy, grid, geo, origin, (frame.w, frame.h), canvas);
-                        let damage = tile.capture(frame, previous.as_deref());
+                        let damage = tile.capture(frame, previous.as_deref().filter(|_| canvas_patches));
                         total_candidate_pixels += damage.candidate_pixels;
                         total_uploaded_pixels += damage.uploaded_pixels;
                         total_changed_pixels += damage.changed_pixels;
@@ -914,7 +922,7 @@ mod macos {
                     let candidate_pixels = total_candidate_pixels.saturating_sub(stats_candidate_pixels);
                     let uploaded_pixels = total_uploaded_pixels.saturating_sub(stats_uploaded_pixels);
                     let changed_pixels = total_changed_pixels.saturating_sub(stats_changed_pixels);
-                    tracing::info!(width=frame.w, height=frame.h, canvas,
+                    tracing::info!(width=frame.w, height=frame.h, canvas, canvas_patches,
                         candidate_pixels, uploaded_pixels, changed_pixels,
                         crop_saved_percent=if candidate_pixels == 0 { 0.0 } else { 100.0 * (1.0 - uploaded_pixels as f64 / candidate_pixels as f64) },
                         total_image_bytes=total_bytes, total_tiles,

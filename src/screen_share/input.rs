@@ -26,6 +26,7 @@ const PASTE_CHUNK_BYTES: usize = 4096;
 
 pub enum Event {
     Canvas(bool),
+    CanvasPatches(bool),
     StreamQuality([usize; 4]),
     FrameAcknowledged(usize),
     #[cfg(windows)]
@@ -156,6 +157,9 @@ impl Decoder {
                 }
                 if final_byte == b'y' && text.starts_with("?9002;") {
                     return Some(Event::Canvas(matches!(text, "?9002;1$" | "?9002;2$")));
+                }
+                if final_byte == b'y' && text.starts_with("?9007;") {
+                    return Some(Event::CanvasPatches(matches!(text, "?9007;1$" | "?9007;2$")));
                 }
                 if final_byte == b't' && text.starts_with("?9009;") {
                     if let Ok(sequence) = text[6..].parse::<usize>() { return Some(Event::FrameAcknowledged(sequence)); }

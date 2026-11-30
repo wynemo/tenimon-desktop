@@ -44,6 +44,7 @@ pub(super) fn capture_size((w, h): (usize, usize), width: u32, divisor: usize) -
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct View {
     canvas: bool,
+    canvas_patches: bool,
     cells: (usize, usize),
     origin: (usize, usize),
     cell: (f64, f64),
@@ -51,7 +52,7 @@ pub(super) struct View {
 }
 
 impl View {
-    fn new(size: PtySize, canvas: bool, source: (usize, usize)) -> Self {
+    fn new(size: PtySize, canvas: bool, canvas_patches: bool, source: (usize, usize)) -> Self {
         let pitch = |pixels: u16, cells: u16, fallback: f64| {
             if pixels == 0 {
                 fallback
@@ -71,6 +72,7 @@ impl View {
         let origin = ((grid.0 - cells.0) / 2, (grid.1 - cells.1) / 2);
         Self {
             canvas,
+            canvas_patches: canvas && canvas_patches,
             cells,
             origin,
             cell,
@@ -139,7 +141,7 @@ impl Renderer {
         let reset = grid != self.previous_grid
             || self
                 .previous_view
-                .is_none_or(|old| old.source != view.source || old.canvas != view.canvas);
+                .is_none_or(|old| old.source != view.source || old.canvas != view.canvas || old.canvas_patches != view.canvas_patches);
         let moved = self.previous_view != Some(view);
         let mut out = Vec::new();
         out.extend_from_slice(b"\x1b[?2026h");
@@ -164,7 +166,7 @@ impl Renderer {
                 view.canvas,
             );
             if needs_encoding {
-                tile.capture(&frame, self.previous.as_ref());
+                tile.capture(&frame, self.previous.as_ref().filter(|_| view.canvas_patches));
                 self.cached_placements[index] = tile.canvas;
                 batch.push(tile);
                 if batch.len() == 4 {
@@ -217,6 +219,7 @@ pub(super) fn stream(
     let mut decoder = Decoder::new();
     let mut focused = true;
     let mut canvas = None;
+    let mut canvas_patches = false;
     let mut shown = None;
     let fixed = match options.share_quality.as_deref() {
         Some("auto") => None,
@@ -298,6 +301,7 @@ pub(super) fn stream(
                     }
                 }
                 Event::Canvas(value) => canvas = Some(value),
+                Event::CanvasPatches(value) => canvas_patches = value,
                 Event::FrameAcknowledged(sequence) => acknowledged_frame = acknowledged_frame.max(sequence),
                 Event::StreamQuality([width, rate, quantization, acknowledgments]) => {
                     acknowledge_pictures = acknowledgments != 0;
@@ -382,7 +386,7 @@ pub(super) fn stream(
                 }
                 Err(error) => return Err(error),
             };
-            let view = View::new(size, canvas.unwrap_or(false), (frame.w, frame.h));
+            let view = View::new(size, canvas.unwrap_or(false), canvas_patches, (frame.w, frame.h));
             renderer.frame(frame, view, quality, output)?;
             frame_sequence = frame_sequence.wrapping_add(1);
             if acknowledge_pictures {
