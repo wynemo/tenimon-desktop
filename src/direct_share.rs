@@ -153,6 +153,8 @@ pub struct ConnectionProfile {
     pub name: String,
     pub address: String,
     #[serde(default)]
+    pub virtual_display: bool,
+    #[serde(default)]
     pub proxy: ProxyOptions,
 }
 
@@ -179,6 +181,7 @@ fn load_profiles(path: &Path) -> Result<Vec<ConnectionProfile>> {
                         id: format!("legacy:{address}"),
                         name: address.clone(),
                         address,
+                        virtual_display: false,
                         proxy: ProxyOptions::default(),
                     },
                 })
@@ -207,11 +210,12 @@ pub fn forget_connection(id: &str) -> Result<()> {
     })
 }
 
-fn remember_address(directory: &Path, address: &str, proxy: &ProxyOptions) -> Result<()> {
+fn remember_address(directory: &Path, address: &str, proxy: &ProxyOptions, virtual_display: bool) -> Result<()> {
     update_profiles(directory, |profiles| {
         // Explicitly saved profiles keep their names and independent proxy settings.
         if let Some(index) = profiles.iter().position(|saved| {
             saved.address == address
+                && saved.virtual_display == virtual_display
                 && saved.proxy.address == proxy.address.trim()
                 && saved.proxy.username == proxy.username
         }) {
@@ -224,6 +228,7 @@ fn remember_address(directory: &Path, address: &str, proxy: &ProxyOptions) -> Re
                     id: uuid::Uuid::new_v4().to_string(),
                     name: address.to_owned(),
                     address: address.to_owned(),
+                    virtual_display,
                     proxy: ProxyOptions {
                         address: proxy.address.trim().to_owned(),
                         ..proxy.clone()
@@ -327,6 +332,7 @@ impl ServerCertVerifier for ServerIdentity {
 pub struct Client {
     pub address: String,
     pub proxy: ProxyOptions,
+    pub virtual_display: bool,
     input: mpsc::Sender<Zeroizing<Vec<u8>>>,
     size: watch::Sender<PtySize>,
     stop: Option<oneshot::Sender<StopReason>>,
@@ -340,7 +346,7 @@ enum StopReason {
 type Output = mpsc::Receiver<Vec<u8>>;
 
 impl Client {
-    pub fn start(address: String, proxy: ProxyOptions, size: PtySize) -> Result<(Self, Output)> {
+    pub fn start(address: String, proxy: ProxyOptions, size: PtySize, virtual_display: bool) -> Result<(Self, Output)> {
         parse_endpoint(&address).context("Enter a host and port, for example 192.168.1.20:9443")?;
         proxy.validate()?;
         let worker_address = address.clone();
@@ -361,7 +367,7 @@ impl Client {
                         Ok(StopReason::InputQueueFull) => Err(anyhow::anyhow!(INPUT_QUEUE_FULL)),
                         _ => return,
                     },
-                    result = connect(&address, &worker_proxy, rx, sizes, &output) => result,
+                    result = connect(&address, &worker_proxy, rx, sizes, &output, virtual_display) => result,
                 };
                 let message = match result {
                     Ok(()) => "YiTerm sharing ended".to_owned(),
@@ -379,6 +385,7 @@ impl Client {
             Self {
                 address,
                 proxy,
+                virtual_display,
                 input,
                 size,
                 stop: Some(stop),
@@ -444,6 +451,7 @@ async fn connect(
     mut input: mpsc::Receiver<Zeroizing<Vec<u8>>>,
     mut sizes: watch::Receiver<PtySize>,
     output: &mpsc::Sender<Vec<u8>>,
+    virtual_display: bool,
 ) -> Result<()> {
     let directory = data_dir()?;
     let provider = rustls::crypto::ring::default_provider();
@@ -455,7 +463,8 @@ async fn connect(
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(verifier))
         .with_no_client_auth();
-    config.alpn_protocols = vec![ALPN.to_vec()];
+    let protocol = if virtual_display { DESKTOP_ALPN } else { ALPN };
+    config.alpn_protocols = vec![protocol.to_vec()];
     // One deadline covers proxy DNS, TCP, SOCKS negotiation and TLS.
     let tls = timeout(IO_TIMEOUT, async {
         let socket = proxy.open(address).await?;
@@ -469,10 +478,10 @@ async fn connect(
     .context("YiTerm connection timed out")??;
     let connection = tls.get_ref().1;
     ensure!(
-        connection.alpn_protocol() == Some(ALPN),
+        connection.alpn_protocol() == Some(protocol),
         "Incompatible YiTerm sharing protocol"
     );
-    if let Err(error) = remember_address(&directory, address, proxy) {
+    if let Err(error) = remember_address(&directory, address, proxy, virtual_display) {
         tracing::warn!(%error, "Cannot save YiTerm connection history");
     }
 
@@ -500,6 +509,18 @@ async fn connect(
             }
             timeout(IO_TIMEOUT, async {
                 writer.write_all(&frame).await?;
+                if virtual_display {
+                    let width = if size.pixel_width > 0 { u32::from(size.pixel_width) } else { u32::from(size.cols) * 8 };
+                    let height = if size.pixel_height > 0 { u32::from(size.pixel_height) } else { u32::from(size.rows) * 16 };
+                    let factor = 1920.0 / width.max(height).max(1920) as f64;
+                    let width = ((width as f64 * factor) as u16).clamp(320, 1920);
+                    let height = ((height as f64 * factor) as u16).clamp(320, 1920);
+                    let mut desktop = [DESKTOP_SIZE; 7];
+                    for (value, bytes) in [width, height, 200u16].into_iter().zip(desktop[1..].chunks_exact_mut(2)) {
+                        bytes.copy_from_slice(&value.to_be_bytes());
+                    }
+                    writer.write_all(&desktop).await?;
+                }
                 writer.flush().await
             })
             .await??;

@@ -72,6 +72,8 @@ struct Args {
     /// View a YiTerm host sharing its screen at HOST:PORT.
     #[arg(long, conflicts_with_all = ["ssh", "mosh", "shell", "share_screen"])]
     share_connect: Option<String>,
+    #[arg(skip)]
+    share_virtual_display: bool,
     #[command(flatten)]
     share_proxy: direct_share::ProxyOptions,
     /// Connect directly to this OpenSSH host (remote shell must be POSIX).
@@ -235,6 +237,7 @@ impl TerminalSession {
                 address.trim().to_owned(),
                 args.share_proxy.clone(),
                 initial_size,
+                args.share_virtual_display,
             )?;
             (
                 TerminalTransport::Direct(client),
@@ -1070,6 +1073,7 @@ struct TerminalApp {
     share_recent: Vec<direct_share::ConnectionProfile>,
     share_selected: Option<String>,
     share_name: String,
+    share_virtual_display: bool,
     share_proxy: direct_share::ProxyOptions,
     #[cfg(target_os = "linux")]
     share_host_dialog: bool,
@@ -1174,6 +1178,7 @@ impl TerminalApp {
             share_recent: Vec::new(),
             share_selected: None,
             share_name: String::new(),
+            share_virtual_display: false,
             #[cfg(target_os = "linux")]
             share_host_dialog: false,
             #[cfg(target_os = "linux")]
@@ -1339,6 +1344,7 @@ impl TerminalApp {
     fn new_share_connection(&mut self) {
         self.share_selected = None;
         self.share_name.clear();
+        self.share_virtual_display = false;
         self.share_address = Some(String::new());
         self.share_proxy = direct_share::ProxyOptions::default();
         self.error = None;
@@ -1350,6 +1356,7 @@ impl TerminalApp {
         self.share_name = profile.name.clone();
         self.share_address = Some(profile.address.clone());
         self.share_proxy = profile.proxy.clone();
+        self.share_virtual_display = profile.virtual_display;
         self.error = None;
     }
 
@@ -1371,6 +1378,7 @@ impl TerminalApp {
                 self.share_name.trim().to_owned()
             },
             address,
+            virtual_display: self.share_virtual_display,
             proxy: direct_share::ProxyOptions {
                 address: self.share_proxy.address.trim().to_owned(),
                 ..self.share_proxy.clone()
@@ -1416,6 +1424,7 @@ impl TerminalApp {
         &self,
         address: String,
         proxy: direct_share::ProxyOptions,
+        virtual_display: bool,
     ) -> Result<TerminalSession> {
         let mut args = self.args.clone();
         args.ssh = None;
@@ -1423,6 +1432,7 @@ impl TerminalApp {
         args.shell = None;
         args.share_connect = Some(address);
         args.share_proxy = proxy;
+        args.share_virtual_display = virtual_display;
         TerminalSession::new(&args, None, None, &self.shell_settings)
     }
 
@@ -1431,7 +1441,7 @@ impl TerminalApp {
         let TerminalTransport::Direct(client) = &pane.transport else {
             return;
         };
-        match self.new_share_session(client.address.clone(), client.proxy.clone()) {
+        match self.new_share_session(client.address.clone(), client.proxy.clone(), client.virtual_display) {
             Ok(mut session) => {
                 session.parser.advance(
                     &mut session.term,
@@ -1458,7 +1468,7 @@ impl TerminalApp {
         let Some(address) = self.share_address.clone() else {
             return;
         };
-        let result = self.new_share_session(address.trim().to_owned(), self.share_proxy.clone());
+        let result = self.new_share_session(address.trim().to_owned(), self.share_proxy.clone(), self.share_virtual_display);
         match result {
             Ok(session) => {
                 self.share_address = None;

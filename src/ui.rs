@@ -3493,6 +3493,25 @@ impl Render for TerminalUi {
                     form.child(
                         div()
                             .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(10.))
+                            .child(label("Mac virtual display"))
+                            .child(
+                                Switch::new("share-virtual-display")
+                                    .checked(self.app.share_virtual_display)
+                                    .small()
+                                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                        this.app.share_virtual_display = *checked;
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                })
+                .when(!hosting, |form| {
+                    form.child(
+                        div()
+                            .flex()
                             .flex_col()
                             .gap(px(10.))
                             .p(px(14.))

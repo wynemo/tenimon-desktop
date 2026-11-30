@@ -1398,6 +1398,7 @@ impl eframe::App for TerminalApp {
                         if share_started { input.request_focus(); }
                         enter = input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
                         if !hosting {
+                            ui.checkbox(&mut self.share_virtual_display, "Mac virtual display");
                             ui.add_space(4.0);
                             egui::Frame::group(ui.style()).inner_margin(14.0).show(ui, |ui| {
                                 ui.strong("SOCKS5 proxy");
