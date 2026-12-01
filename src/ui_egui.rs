@@ -1506,11 +1506,16 @@ impl eframe::App for TerminalApp {
             let modal = egui::Modal::new(egui::Id::new(("rename-tab", *id))).show(ctx, |ui| {
                 ui.set_width(320.0);
                 ui.heading("Rename Tab");
-                let response =
-                    ui.add(egui::TextEdit::singleline(draft).desired_width(f32::INFINITY));
+                // Keep focus and cursor state independent of automatic widget IDs.
+                let input_id = ui.make_persistent_id("title");
                 if rename_started {
-                    response.request_focus();
+                    ui.memory_mut(|memory| memory.request_focus(input_id));
                 }
+                ui.add(
+                    egui::TextEdit::singleline(draft)
+                        .id(input_id)
+                        .desired_width(f32::INFINITY),
+                );
                 ui.label("Leave empty to restore the automatic title.");
                 let enter =
                     ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::Enter));
@@ -1542,7 +1547,11 @@ impl eframe::App for TerminalApp {
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(self.theme.background()))
             .show(ctx, |ui| {
-                if ctx.input(|i| i.pointer.any_pressed())
+                // The central panel geometrically overlaps dialogs. A click in
+                // a modal editor must not surrender its freshly acquired focus.
+                if !modal_open
+                    && ctx.memory(|memory| memory.top_modal_layer().is_none())
+                    && ctx.input(|i| i.pointer.any_pressed())
                     && ui.rect_contains_pointer(ui.available_rect_before_wrap())
                 {
                     self.files_focused = false;
