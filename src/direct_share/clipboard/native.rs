@@ -3,7 +3,11 @@ use super::exchange::{Backend, Content, MAX_IMAGE, MAX_PIXELS, MAX_TEXT};
 use super::protocol::ClipboardFormat;
 use anyhow::{Result, ensure};
 use arboard::{Clipboard, ImageData};
-use std::{borrow::Cow, io::Cursor, sync::Arc};
+use std::{
+    borrow::Cow,
+    io::Cursor,
+    sync::{Arc, atomic::AtomicBool},
+};
 
 use super::files;
 
@@ -12,6 +16,10 @@ pub struct Native {
     // Retain previous bundles too: an application may still be copying them.
     received: std::sync::Mutex<ReceivedFiles>,
     pub status: Option<super::Status>,
+    #[cfg(windows)]
+    active: Arc<AtomicBool>,
+    #[cfg(windows)]
+    writer: std::sync::Mutex<Option<super::windows::Writer>>,
 }
 #[derive(Default)]
 struct ReceivedFiles {
@@ -19,9 +27,11 @@ struct ReceivedFiles {
     bytes: usize,
 }
 impl Native {
-    pub fn new(status: super::Status) -> Self {
+    pub fn new(status: super::Status, _active: Arc<AtomicBool>) -> Self {
         Self {
             status: Some(status),
+            #[cfg(windows)]
+            active: _active,
             ..Self::default()
         }
     }
@@ -137,15 +147,38 @@ impl Backend for Native {
                 "剪贴板文件暂存已满，请完成粘贴后重启本端程序"
             );
             let staged = files::unpack(&content.bytes)?;
-            let mut clipboard = Clipboard::new()?;
             if !allowed() || !self.available() || self.version() != expected {
                 return Ok(None);
             }
-            clipboard.set().file_list(&staged.roots)?;
+            #[cfg(windows)]
+            let written = {
+                let mut writer = self.writer.lock().unwrap();
+                if writer.is_none() {
+                    *writer = Some(super::windows::Writer::new()?);
+                }
+                let Some(written) =
+                    writer
+                        .as_ref()
+                        .unwrap()
+                        .write(expected, &staged.roots, self.active.clone())?
+                else {
+                    return Ok(None);
+                };
+                written
+            };
+            #[cfg(not(windows))]
+            let written = {
+                let mut clipboard = Clipboard::new()?;
+                if !allowed() || !self.available() || self.version() != expected {
+                    return Ok(None);
+                }
+                clipboard.set().file_list(&staged.roots)?;
+                self.version()
+            };
             received.bytes += content.bytes.len();
             received.bundles.push(staged);
             self.report("Files received; paste into Finder / File Explorer before disconnecting");
-            return Ok(Some(self.version()));
+            return Ok(Some(written));
         }
         // Decode before the final version check, as a large image can take time.
         let image = if content.format == ClipboardFormat::Png {

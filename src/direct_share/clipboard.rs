@@ -4,6 +4,8 @@ pub(super) mod exchange;
 mod files;
 mod native;
 mod protocol;
+#[cfg(windows)]
+mod windows;
 
 use super::*;
 use exchange::{Backend, Permissions, Progress};
@@ -58,7 +60,7 @@ impl Running {
         let active = Arc::new(AtomicBool::new(true));
         let backend: Arc<dyn Backend> = Arc::new(ActiveBackend {
             active: active.clone(),
-            native: native::Native::new(status.clone()),
+            native: native::Native::new(status.clone(), active.clone()),
         });
         let progress = Arc::new(Progress::default());
         let native = backend.clone();

@@ -268,6 +268,8 @@ pub async fn exchange_with_progress<S: AsyncRead + AsyncWrite + Unpin + Send>(
                         content.validate()?;
                         revision = revision.checked_add(1).ok_or_else(|| anyhow::anyhow!("clipboard revision exhausted"))?;
                         if server { generation += 1; }
+                        tracing::info!(server, revision, generation, format = ?content.format, bytes = content.bytes.len(),
+                            "Clipboard content offered");
                         advertise(&mut writer, revision, generation, &content).await?;
                         pending_version=current;
                         pending = Some((revision,content));
@@ -288,7 +290,9 @@ pub async fn exchange_with_progress<S: AsyncRead + AsyncWrite + Unpin + Send>(
                                 p.unsupported.store(true, Ordering::Release);
                             }
                         },
-                        Message::ClipboardOffer { revision: id, generation: offered, .. } => {
+                        Message::ClipboardOffer { revision: id, generation: offered, format, length } => {
+                            tracing::info!(server, revision = id, generation = offered, ?format, bytes = length,
+                                "Clipboard offer received");
                             ensure!(permissions.receive, "clipboard receiving disabled");
                             if !backend.available() || (server && offered != generation) || (!server && offered < generation) {
                                 send(&mut writer,&Message::ClipboardRejected {revision:id,generation},None).await?;
@@ -317,6 +321,8 @@ pub async fn exchange_with_progress<S: AsyncRead + AsyncWrite + Unpin + Send>(
                             let to_write=content.clone();
                             let result=tokio::task::spawn_blocking(move || native.write(baseline,&to_write)).await??;
                             if let Some(written)=result {
+                                tracing::info!(server, revision = id, format = ?content.format, bytes = content.bytes.len(),
+                                    "Clipboard content applied to system clipboard");
                                 version=written;
                                 settle(written);
                                 pending=None;
@@ -331,6 +337,7 @@ pub async fn exchange_with_progress<S: AsyncRead + AsyncWrite + Unpin + Send>(
                                     pending=Some((revision,content));
                                 }
                             } else {
+                                tracing::info!(server, revision = id, "Clipboard write skipped after local clipboard or desktop changed");
                                 send(&mut writer,&Message::ClipboardRejected {revision:id,generation},None).await?;
                             }
                         }

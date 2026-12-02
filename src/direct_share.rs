@@ -621,7 +621,10 @@ async fn connect(
                             }
                             continue;
                         }
-                        let bytes: &[u8] = if bytes.as_slice() == clipboard::COPY {
+                        // Windows copy shortcuts must invoke Command+C on a Mac host.
+                        let remote_copy = bytes.as_slice() == clipboard::COPY
+                            || (cfg!(windows) && remote_mac && bytes.as_slice() == b"\x03");
+                        let bytes: &[u8] = if remote_copy {
                             pending_paste = None;
                             if remote_mac { b"\x1b[?9005;99;8u" } else { b"\x03" }
                         } else { &bytes };
