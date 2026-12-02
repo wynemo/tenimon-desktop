@@ -3250,7 +3250,7 @@ impl Render for TerminalUi {
         }
         if self.context_menu || self.tab_context.is_some() || self.workspace_context.is_some() {
             let pane = self.app.tabs[self.app.active].focused();
-            let can_copy = pane
+            let can_copy = pane.is_direct_share() || pane
                 .term
                 .selection_to_string()
                 .is_some_and(|s| !s.is_empty());

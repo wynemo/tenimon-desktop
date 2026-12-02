@@ -20,6 +20,7 @@ Download and extract the package for your platform from [Releases](https://githu
 - Horizontal and vertical split panes with draggable dividers.
 - Local shells, SSH sessions, and a built-in Mosh client on Windows.
 - Direct screen sharing from Windows, macOS, and Linux (X11), with optional SOCKS5 proxy connections.
+- Two-way clipboard sharing of text, images, files and folders between macOS and Windows YiTerm connections.
 - A directory-following file browser and Git sidebar with diffs, staging and commits.
 - Windows embedded WebView2 browser routed through the focused YiTerm SSH session.
 - Drag to select and copy text.

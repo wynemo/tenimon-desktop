@@ -218,3 +218,6 @@ final class ScreenSharingActivity {
     }
     deinit { IOPMAssertionRelease(assertion) }
 }
+
+@_cdecl("yiterm_clipboard_version")
+public func clipboardVersion() -> UInt64 { UInt64(bitPattern: Int64(NSPasteboard.general.changeCount)) }

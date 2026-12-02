@@ -2,6 +2,7 @@
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub mod host;
 pub mod pairing;
+mod clipboard;
 
 use anyhow::{Context, Result, ensure};
 use portable_pty::PtySize;
@@ -336,6 +337,7 @@ pub struct Client {
     input: mpsc::Sender<Zeroizing<Vec<u8>>>,
     size: watch::Sender<PtySize>,
     stop: Option<oneshot::Sender<StopReason>>,
+    clipboard_status: std::sync::mpsc::Receiver<String>,
 }
 
 enum StopReason {
@@ -355,6 +357,7 @@ impl Client {
         let (size, sizes) = watch::channel(size);
         let (output, reader) = mpsc::channel(16);
         let (stop, stopped) = oneshot::channel();
+        let (clipboard_report, clipboard_status) = std::sync::mpsc::sync_channel(16);
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
@@ -367,7 +370,7 @@ impl Client {
                         Ok(StopReason::InputQueueFull) => Err(anyhow::anyhow!(INPUT_QUEUE_FULL)),
                         _ => return,
                     },
-                    result = connect(&address, &worker_proxy, rx, sizes, &output, virtual_display) => result,
+                    result = connect(&address, &worker_proxy, rx, sizes, &output, virtual_display, clipboard_report) => result,
                 };
                 let message = match result {
                     Ok(()) => "YiTerm sharing ended".to_owned(),
@@ -389,10 +392,18 @@ impl Client {
                 input,
                 size,
                 stop: Some(stop),
+                clipboard_status,
             },
             reader,
         ))
     }
+
+    pub fn clipboard_status(&self) -> Option<String> {
+        self.clipboard_status.try_iter().last()
+    }
+
+    pub fn paste(&mut self) -> io::Result<()> { self.write_all(clipboard::PASTE) }
+    pub fn copy(&mut self) -> io::Result<()> { self.write_all(clipboard::COPY) }
 
     pub fn resize(&self, size: PtySize) {
         self.size.send_replace(size);
@@ -452,6 +463,7 @@ async fn connect(
     mut sizes: watch::Receiver<PtySize>,
     output: &mpsc::Sender<Vec<u8>>,
     virtual_display: bool,
+    status: clipboard::Status,
 ) -> Result<()> {
     let directory = data_dir()?;
     let provider = rustls::crypto::ring::default_provider();
@@ -464,9 +476,10 @@ async fn connect(
         .with_custom_certificate_verifier(Arc::new(verifier))
         .with_no_client_auth();
     let protocol = if virtual_display { DESKTOP_ALPN } else { ALPN };
-    config.alpn_protocols = vec![protocol.to_vec()];
+    config.alpn_protocols = if virtual_display || !cfg!(any(target_os = "macos", windows)) { vec![protocol.to_vec()] } else { vec![clipboard::SCREEN_ALPN.to_vec(), protocol.to_vec()] };
+    let clipboard_config = config.clone();
     // One deadline covers proxy DNS, TCP, SOCKS negotiation and TLS.
-    let tls = timeout(IO_TIMEOUT, async {
+    let mut tls = timeout(IO_TIMEOUT, async {
         let socket = proxy.open(address).await?;
         socket.set_nodelay(true)?;
         tokio_rustls::TlsConnector::from(Arc::new(config))
@@ -477,14 +490,37 @@ async fn connect(
     .await
     .context("YiTerm connection timed out")??;
     let connection = tls.get_ref().1;
+    let certificate = connection.peer_certificates().and_then(|certs| certs.first()).map(|cert| cert.as_ref().to_vec()).context("Missing host certificate")?;
+    let clipboard_protocol = connection.alpn_protocol() == Some(clipboard::SCREEN_ALPN);
     ensure!(
-        connection.alpn_protocol() == Some(protocol),
+        connection.alpn_protocol() == Some(protocol) || clipboard_protocol,
         "Incompatible YiTerm sharing protocol"
     );
     if let Err(error) = remember_address(&directory, address, proxy, virtual_display) {
         tracing::warn!(%error, "Cannot save YiTerm connection history");
     }
 
+    let mut remote_mac = false;
+    let clipboard = if clipboard_protocol {
+        let size = *sizes.borrow();
+        let mut frame = vec![RESIZE];
+        for field in [size.cols, size.rows, size.pixel_width, size.pixel_height] {
+            frame.extend_from_slice(&field.to_be_bytes());
+        }
+        timeout(IO_TIMEOUT, tls.write_all(&frame)).await??;
+        let mut header = [0; 34];
+        timeout(IO_TIMEOUT, tls.read_exact(&mut header)).await??;
+        remote_mac = header[0] == 1;
+        if header[1] == 1 {
+            match clipboard::client(address, proxy, clipboard_config, header[2..].try_into()?, certificate, status.clone()).await {
+                Ok(running) => Some(running),
+                Err(error) => {
+                    let _ = status.try_send(format!("Clipboard unavailable: {error:#}"));
+                    None
+                }
+            }
+        } else { None }
+    } else { None };
     let (mut reader, mut writer) = tokio::io::split(tls);
     let receive = async {
         let mut buffer = [0; MAX_INPUT];
@@ -499,6 +535,8 @@ async fn connect(
         let mut heartbeat = interval(HEARTBEAT);
         heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut size = *sizes.borrow_and_update();
+        let mut pending_paste: Option<std::time::Instant> = None;
+        let mut clipboard_tick = interval(Duration::from_millis(50));
         loop {
             let mut frame = [RESIZE; 9];
             for (field, bytes) in [size.cols, size.rows, size.pixel_width, size.pixel_height]
@@ -531,8 +569,62 @@ async fn connect(
                         size = *sizes.borrow_and_update();
                         break;
                     }
+                    _ = clipboard_tick.tick(), if pending_paste.is_some() => {
+                        let started = pending_paste.unwrap();
+                        let ready = clipboard.as_ref().is_some_and(|c| c.settled());
+                        let failed = clipboard.as_ref().is_none_or(|c| !c.healthy() || c.unsupported())
+                            || started.elapsed() >= clipboard::exchange::TRANSFER_TIMEOUT;
+                        if ready {
+                            let bytes: &[u8] = if remote_mac { b"\x1b[?9005;118;8u" } else { b"\x16" };
+                            timeout(IO_TIMEOUT, async {
+                                writer.write_all(&[INPUT, 0, bytes.len() as u8]).await?;
+                                writer.write_all(bytes).await?;
+                                writer.flush().await
+                            }).await??;
+                            let _ = status.try_send("Pasted remote clipboard".into());
+                            pending_paste = None;
+                        } else if failed {
+                            let _ = status.try_send("Paste cancelled: clipboard is unavailable, unsupported, or timed out".into());
+                            pending_paste = None;
+                        }
+                    }
                     bytes = input.recv() => {
                         let Some(bytes) = bytes else { return Ok(()); };
+                        let paste = bytes.as_slice() == clipboard::PASTE
+                            || (clipboard_protocol && bytes.as_slice() == b"\x16");
+                        if paste {
+                            if let Some(clipboard) = &clipboard {
+                                clipboard.request_paste();
+                                pending_paste = Some(std::time::Instant::now());
+                                let _ = status.try_send("Syncing clipboard before paste…".into());
+                            } else if !clipboard_protocol {
+                                let text = tokio::task::spawn_blocking(|| -> Result<String> {
+                                    Ok(arboard::Clipboard::new()?.get_text()?)
+                                }).await?;
+                                match text {
+                                    Ok(text) => {
+                                        let safe = text.replace('\x1b', "");
+                                        let text = format!("\x1b[200~{safe}\x1b[201~");
+                                        for block in text.as_bytes().chunks(MAX_INPUT) {
+                                            let [hi, lo] = (block.len() as u16).to_be_bytes();
+                                            timeout(IO_TIMEOUT, async {
+                                                writer.write_all(&[INPUT, hi, lo]).await?;
+                                                writer.write_all(block).await?;
+                                                writer.flush().await
+                                            }).await??;
+                                        }
+                                    }
+                                    Err(error) => { let _ = status.try_send(format!("Clipboard has no text: {error:#}")); }
+                                }
+                            } else {
+                                let _ = status.try_send("Clipboard paste needs control enabled on the host".into());
+                            }
+                            continue;
+                        }
+                        let bytes: &[u8] = if bytes.as_slice() == clipboard::COPY {
+                            pending_paste = None;
+                            if remote_mac { b"\x1b[?9005;99;8u" } else { b"\x03" }
+                        } else { &bytes };
                         let [hi, lo] = (bytes.len() as u16).to_be_bytes();
                         timeout(IO_TIMEOUT, async {
                             writer.write_all(&[INPUT, hi, lo]).await?;

@@ -10908,6 +10908,7 @@ dependencies = [
  "include_dir",
  "libc",
  "ocb3",
+ "png 0.18.1",
  "portable-pty",
  "raw-window-handle",
  "rcgen",

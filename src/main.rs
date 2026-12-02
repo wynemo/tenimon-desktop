@@ -463,6 +463,12 @@ impl TerminalSession {
     }
     #[cfg(not(target_os = "linux"))]
     fn copy_selection(&mut self) {
+        if self.term.selection_to_string().is_none_or(|s| s.is_empty()) {
+            if let TerminalTransport::Direct(client) = &mut self.transport {
+                if let Err(error) = client.copy() { self.status = error.to_string(); }
+                return;
+            }
+        }
         if let Some(text) = self.term.selection_to_string().filter(|s| !s.is_empty()) {
             self.pending_clipboard = Some(text);
             wake_ui();
@@ -487,13 +493,19 @@ impl TerminalSession {
         }
     }
     fn paste(&mut self) {
+        if let TerminalTransport::Direct(client) = &mut self.transport {
+            self.status = match client.paste() {
+                Ok(()) => "Syncing clipboard before paste…".into(),
+                Err(error) => error.to_string(),
+            };
+            return;
+        }
         if self.paste_busy {
             return;
         }
         self.paste_busy = true;
         self.status = "Reading clipboard / uploading image…".into();
         let tx = self.paste_sender.clone();
-        let direct = self.is_direct_share();
         let root = self.process_id();
         let group = self.foreground_group();
         let scp = self.integration.real_scp.clone();
@@ -503,13 +515,6 @@ impl TerminalSession {
             tracing::debug!("Clipboard paste started");
             let result = (|| -> Result<PasteResult> {
                 let mut clipboard = arboard::Clipboard::new()?;
-                if direct {
-                    return Ok(PasteResult {
-                        text: clipboard.get_text().context("Clipboard has no text")?,
-                        target: None,
-                        image_group: None,
-                    });
-                }
                 let path = if let Ok(image) = clipboard.get_image() {
                     paste::save_image(image)?
                 } else {
@@ -777,6 +782,13 @@ impl TerminalSession {
             }
             self.repaint.store(true, Ordering::Release);
             wake_ui();
+        }
+        if let TerminalTransport::Direct(client) = &self.transport {
+            if let Some(status) = client.clipboard_status() {
+                self.status = status;
+                self.repaint.store(true, Ordering::Release);
+                wake_ui();
+            }
         }
         let direct_share = self.is_direct_share();
         let mut replies = String::new();

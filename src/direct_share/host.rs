@@ -223,7 +223,7 @@ async fn listen(
             _ = &mut stop => return Ok(()),
             result = listener.accept() => result?,
         };
-        let result = serve(socket, &acceptor, options, stop.as_mut(), &mut workspace).await;
+        let result = serve(socket, &listener, &acceptor, options, stop.as_mut(), &mut workspace).await;
         if stop.is_terminated() {
             return Ok(());
         }
@@ -269,7 +269,7 @@ fn config() -> Result<ServerConfig> {
                 vec![CertificateDer::from(cert.to_vec())],
                 PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.to_vec())),
             )?;
-    config.alpn_protocols = vec![transport::ALPN.to_vec(), ALPN.to_vec()];
+    config.alpn_protocols = vec![clipboard::SCREEN_ALPN.to_vec(), clipboard::ALPN.to_vec(), transport::ALPN.to_vec(), ALPN.to_vec()];
     #[cfg(target_os = "macos")]
     config.alpn_protocols.splice(0..0, [transport::DESKTOP_ALPN.to_vec(), DESKTOP_ALPN.to_vec()]);
     config.send_tls13_tickets = 0;
@@ -292,6 +292,7 @@ async fn read_size(reader: &mut (impl AsyncReadExt + Unpin)) -> Result<PtySize> 
 
 async fn serve(
     socket: TcpStream,
+    listener: &TcpListener,
     acceptor: &tokio_rustls::TlsAcceptor,
     options: &Options,
     mut stop: std::pin::Pin<&mut impl std::future::Future<Output = ()>>,
@@ -307,7 +308,7 @@ async fn serve(
         let mut stream = acceptor.accept(socket).await?;
         let protocol = stream.get_ref().1.alpn_protocol();
         let desktop = protocol == Some(DESKTOP_ALPN) || protocol == Some(transport::DESKTOP_ALPN);
-        ensure!(protocol == Some(ALPN) || protocol == Some(transport::ALPN) || desktop,
+        ensure!(protocol == Some(ALPN) || protocol == Some(transport::ALPN) || protocol == Some(clipboard::SCREEN_ALPN) || desktop,
                 "Incompatible YiTerm sharing protocol");
         ensure!(!desktop || cfg!(target_os = "macos"), "Virtual desktop requires macOS");
         ensure!(!desktop || (options.share_window.is_none() && options.share_display.is_none()),
@@ -326,6 +327,20 @@ async fn serve(
     let (mut stream, size, desktop_size) = tokio::select! {
         _ = stop.as_mut() => return Ok(()),
         result = timeout(IO_TIMEOUT, setup) => result??,
+    };
+    let use_clipboard = stream.get_ref().1.alpn_protocol() == Some(clipboard::SCREEN_ALPN);
+    let enabled = use_clipboard && !options.share_read_only && cfg!(any(target_os = "macos", windows));
+    let mut token = [0; 32];
+    if use_clipboard {
+        token[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+        token[16..].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+        let mut header = vec![u8::from(cfg!(target_os = "macos")), u8::from(enabled)];
+        header.extend_from_slice(&token);
+        timeout(IO_TIMEOUT, stream.write_all(&header)).await??;
+    }
+    let attachment = async {
+        if enabled { clipboard::accept(listener, acceptor, token).await }
+        else { std::future::pending::<Result<()>>().await }
     };
     #[cfg(target_os = "macos")]
     let compressed = transport::negotiated(&stream);
@@ -348,12 +363,12 @@ async fn serve(
             return Err(error);
         }
         let desktop = if desktop_size.is_some() { workspace.as_mut() } else { None };
-        platform::session(stream, size, options, stop, desktop).await
+        tokio::select! { result = platform::session(stream, size, options, stop, desktop) => result, result = attachment => result }
     };
     #[cfg(not(target_os = "macos"))]
     let result = {
         let _ = (workspace, desktop_size);
-        platform::session(stream, size, options, stop).await
+        tokio::select! { result = platform::session(stream, size, options, stop) => result, result = attachment => result }
     };
     eprintln!("YiTerm viewer disconnected.");
     result

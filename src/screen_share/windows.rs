@@ -115,7 +115,7 @@ fn desktop_name(desktop: HDESK) -> Result<String> {
         &name[..name.iter().position(|c| *c == 0).unwrap_or(name.len())],
     ))
 }
-pub(crate) fn current_desktop_name() -> Option<String> {
+pub fn current_desktop_name() -> Option<String> {
     unsafe {
         let desktop = OpenInputDesktop(0, 0, DESKTOP_READOBJECTS);
         if desktop.is_null() {
