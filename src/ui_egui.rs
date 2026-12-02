@@ -1478,27 +1478,40 @@ impl eframe::App for TerminalApp {
         if let Some(host) = &mut self.share_host {
             if host.pairing_visible {
                 let mut stop = false;
-                egui::Window::new("Connect with Tenimon").collapsible(false).resizable(false).show(ctx, |ui| {
+                let mut open = true;
+                egui::Window::new("Connect with Tenimon")
+                    .open(&mut open).collapsible(false).resizable(false)
+                    .default_width(288.0).max_width(288.0)
+                    .max_height((ctx.content_rect().height() - 32.0).max(1.0))
+                    .vscroll(true).show(ctx, |ui| {
+                    ui.set_width(288.0);
+                    ui.vertical_centered(|ui| {
                     match host.pairing.status() {
                         direct_share::pairing::Status::Starting => { ui.label("Preparing encrypted connection…"); }
                         direct_share::pairing::Status::Failed => { ui.label("Code unavailable. Check your network and install yiterm-tailcat beside YiTerm."); }
                         direct_share::pairing::Status::Ready(code) => {
-                            ui.image((code.texture(ctx), egui::vec2(code.pixels.width() as f32, code.pixels.height() as f32)));
-                            ui.label("Scan with Tenimon to connect. Keep this code private.");
-                            ui.add_sized([360.0, 80.0], egui::Label::new(egui::RichText::new(&code.url).monospace()).wrap().selectable(true));
+                            egui::Frame::new().fill(egui::Color32::WHITE).inner_margin(8.0).corner_radius(8.0).show(ui, |ui| {
+                                ui.image((code.texture(ctx), egui::Vec2::splat(code.display_size())));
+                            });
+                            ui.add_space(4.0);
+                            ui.label("Scan with Tenimon to connect.");
                             if ui.button(if host.pairing.copied() { "Copied" } else { "Copy connection link" }).clicked() {
                                 ctx.copy_text(code.url.clone());
                                 host.pairing.mark_copied();
                             }
-                            ui.label("Command line: yiterm --share-link");
+                            ui.small("Keep this code private.");
                         }
                     }
+                    });
+                    ui.add_space(8.0);
+                    ui.separator();
                     ui.horizontal(|ui| {
                         if ui.button("New code").clicked() { host.pairing = direct_share::pairing::Pairing::start(host.address.port()); }
                         stop = ui.button("Stop sharing").clicked();
                         if ui.button("Done").clicked() { host.pairing_visible = false; }
                     });
                 });
+                if !open { host.pairing_visible = false; }
                 if stop { self.share_host = None; }
             }
         }

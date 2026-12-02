@@ -63,6 +63,11 @@ impl Invitation {
             texture: Default::default(),
         })
     }
+    /// Keep whole QR modules at an integer logical scale within the compact card.
+    pub fn display_size(&self) -> f32 {
+        let modules = self.pixels.width() / 4;
+        (modules * (224 / modules).max(1)) as f32
+    }
     #[cfg(target_os = "linux")]
     pub fn texture(&self, ctx: &eframe::egui::Context) -> eframe::egui::TextureId {
         self.texture

@@ -963,7 +963,7 @@ YiTerm 观看端在 **Connect to YiTerm** 连接界面开启 **Mac virtual displ
 
 二维码编码 `tenimon://yiterm/connect?v=1&address=…&port=…&name=…&mode=standard`，
 参数按 URL 规则编码，Tailcat 地址区分大小写且含秘密，不能公开或写入日志。
-**Copy connection link** 可用于无法扫码的设备；**Done** 隐藏二维码，菜单
+**Copy connection link** 可用于无法扫码的设备，完整链接不在卡片内展开；二维码以整数模块缩放紧凑显示。可拖动标题栏移动卡片，窗口变小时卡片限制在可视范围并支持纵向滚动。右上角关闭按钮隐藏二维码，菜单
 **Show connection QR code…** 可重新打开；**New code** 更换临时密钥并停止旧 helper，
 旧码随旧 helper 退出失效；**Stop sharing** 同时停止本地服务和穿透 helper。
 应用退出或崩溃关闭 helper stdin 后也会停止共享，不保存长期隧道密钥。

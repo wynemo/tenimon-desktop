@@ -469,6 +469,8 @@ pub(super) struct TerminalUi {
     share_proxy_input: gpui::Entity<InputState>,
     share_proxy_user: gpui::Entity<InputState>,
     share_proxy_password: gpui::Entity<InputState>,
+    pairing_position: Option<UiPoint<Pixels>>,
+    pairing_drag_offset: Option<UiPoint<Pixels>>,
     share_host_dialog: bool,
     share_host: Option<direct_share::host::Host>,
     font_select: gpui::Entity<SelectState<SearchableVec<String>>>,
@@ -776,6 +778,8 @@ impl TerminalUi {
             share_proxy_input,
             share_proxy_user,
             share_proxy_password,
+            pairing_position: None,
+            pairing_drag_offset: None,
             share_host_dialog: false,
             share_host: None,
             font_select,
@@ -3398,7 +3402,7 @@ impl Render for TerminalUi {
         if self.viewer_open() && !self.app.settings_open && !self.app.about_open {
             root = root.child(self.code_viewer(window, cx));
         }
-        if let Some(panel) = self.pairing_panel(cx) { root = root.child(panel); }
+        if let Some(panel) = self.pairing_panel(window, cx) { root = root.child(panel); }
         if self.app.share_address.is_some() {
             let hosting = self.share_host_dialog;
             let compact = window.viewport_size().width < px(660.);
