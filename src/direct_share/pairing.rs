@@ -86,6 +86,7 @@ impl Invitation {
 }
 #[derive(Clone)]
 pub enum Status {
+    Disabled,
     Starting,
     Ready(Arc<Invitation>),
     Failed,
@@ -100,7 +101,7 @@ pub struct Pairing {
     copied: bool,
 }
 impl Pairing {
-    pub fn start(port: u16) -> Self {
+    pub fn start(port: u16, enabled: bool) -> Self {
         let state = Arc::new(Mutex::new(Status::Starting));
         let export = Arc::new(Mutex::new(Export::default()));
         let mut result = Self {
@@ -109,6 +110,10 @@ impl Pairing {
             export: export.clone(),
             copied: false,
         };
+        if !enabled {
+            *state.lock().unwrap() = Status::Disabled;
+            return result;
+        }
         let start = || -> Result<Child> {
             let executable = std::env::current_exe()?;
             let name = if cfg!(windows) {

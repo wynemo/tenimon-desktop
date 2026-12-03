@@ -1259,6 +1259,7 @@ impl eframe::App for TerminalApp {
                 self.font_settings.clone(),
                 self.shell_settings.clone(),
                 self.show_status_bar,
+                self.sharing_settings,
             );
             let close = show_settings(
                 ctx,
@@ -1267,6 +1268,7 @@ impl eframe::App for TerminalApp {
                 &mut self.font_settings,
                 &mut self.shell_settings,
                 &mut self.show_status_bar,
+                &mut self.sharing_settings,
             );
             if close {
                 // Native close can arrive while the shell field still owns focus.
@@ -1289,6 +1291,7 @@ impl eframe::App for TerminalApp {
                     self.font_settings.clone(),
                     self.shell_settings.clone(),
                     self.show_status_bar,
+                    self.sharing_settings,
                 )
             {
                 if before.2.ui_family != self.font_settings.ui_family
@@ -1314,6 +1317,7 @@ impl eframe::App for TerminalApp {
                             self.browser_settings,
                             &self.shell_settings,
                             self.show_status_bar,
+                            self.sharing_settings,
                         )
                     });
                 if let Err(error) = result {
@@ -1451,7 +1455,11 @@ impl eframe::App for TerminalApp {
                             .context("Enter a listen address such as 0.0.0.0:9443")?;
                         let mut options = self.args.screen_share.clone();
                         options.share_read_only = read_only;
-                        direct_share::host::Host::start(address, options)
+                        direct_share::host::Host::start(
+                            address,
+                            options,
+                            self.sharing_settings.use_tailcat,
+                        )
                     })();
                     match result {
                         Ok(host) => {
@@ -1487,6 +1495,7 @@ impl eframe::App for TerminalApp {
                     ui.set_width(288.0);
                     ui.vertical_centered(|ui| {
                     match host.pairing.status() {
+                        direct_share::pairing::Status::Disabled => { ui.label("yiterm-tailcat is disabled in Settings → Terminal. Connect directly using the sharing address."); }
                         direct_share::pairing::Status::Starting => { ui.label("Preparing encrypted connection…"); }
                         direct_share::pairing::Status::Failed => { ui.label("Code unavailable. Check your network and install yiterm-tailcat beside YiTerm."); }
                         direct_share::pairing::Status::Ready(code) => {
@@ -1506,7 +1515,7 @@ impl eframe::App for TerminalApp {
                     ui.add_space(8.0);
                     ui.separator();
                     ui.horizontal(|ui| {
-                        if ui.button("New code").clicked() { host.pairing = direct_share::pairing::Pairing::start(host.address.port()); }
+                        if ui.add_enabled(self.sharing_settings.use_tailcat, egui::Button::new("New code")).clicked() { host.pairing = direct_share::pairing::Pairing::start(host.address.port(), self.sharing_settings.use_tailcat); }
                         stop = ui.button("Stop sharing").clicked();
                         if ui.button("Done").clicked() { host.pairing_visible = false; }
                     });
@@ -2137,6 +2146,7 @@ fn settings_reset_button(
     font: &mut settings::FontSettings,
     shell: &mut settings::ShellSettings,
     show_status_bar: &mut bool,
+    sharing: &mut settings::SharingSettings,
 ) {
     if ui.button("Reset Defaults").clicked() {
         *settings = CursorSettings::default();
@@ -2144,6 +2154,7 @@ fn settings_reset_button(
         *font = settings::FontSettings::default();
         *shell = settings::ShellSettings::default();
         *show_status_bar = true;
+        *sharing = settings::SharingSettings::default();
         ctx.data_mut(|data| {
             data.remove::<String>(egui::Id::new("font-search"));
             data.remove::<String>(egui::Id::new("shell-program-draft"));
@@ -2161,6 +2172,7 @@ fn show_settings(
     font: &mut settings::FontSettings,
     shell: &mut settings::ShellSettings,
     show_status_bar: &mut bool,
+    sharing: &mut settings::SharingSettings,
 ) -> bool {
     let families = system_font_families(ctx);
     ctx.show_viewport_immediate(
@@ -2229,6 +2241,7 @@ fn show_settings(
                                         font,
                                         shell,
                                         show_status_bar,
+                                        sharing,
                                     );
                                 },
                             );
@@ -2251,6 +2264,9 @@ fn show_settings(
                         .show(ui, |ui| {
                             if terminal {
                                 show_shell_settings(ui, shell);
+                                settings_row(ui, "Use yiterm-tailcat", "Start Tailcat with new sharing services for Tenimon QR connections. IP connections remain available when off.", 70.0, |ui| {
+                                    ui.toggle_value(&mut sharing.use_tailcat, "Enabled");
+                                });
                             } else {
                                 show_appearance_settings(
                                     ui,

@@ -44,7 +44,7 @@ pub fn load(path: &Path) -> Result<CursorSettings> {
 }
 
 pub fn save(path: &Path, cursor: CursorSettings) -> Result<()> {
-    save_values(path, cursor, None, None, None, None, None)
+    save_values(path, cursor, None, None, None, None, None, None)
 }
 
 fn save_values(
@@ -55,6 +55,7 @@ fn save_values(
     browser: Option<BrowserSettings>,
     shell: Option<&ShellSettings>,
     show_status_bar: Option<bool>,
+    sharing: Option<SharingSettings>,
 ) -> Result<()> {
     let mut value = match std::fs::read_to_string(path) {
         Ok(text) => toml::from_str::<toml::Value>(&text)?,
@@ -104,6 +105,12 @@ fn save_values(
             .as_table_mut()
             .context("Expected configuration table")?
             .insert("shell".into(), toml::Value::try_from(shell)?);
+    }
+    if let Some(sharing) = sharing {
+        value
+            .as_table_mut()
+            .context("Expected configuration table")?
+            .insert("sharing".into(), toml::Value::try_from(sharing)?);
     }
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)?;
@@ -159,7 +166,7 @@ pub fn load_show_status_bar(path: &Path) -> Result<bool> {
 }
 
 pub fn save_all(path: &Path, cursor: CursorSettings, theme: crate::theme::ThemeMode) -> Result<()> {
-    save_values(path, cursor, Some(theme), None, None, None, None)
+    save_values(path, cursor, Some(theme), None, None, None, None, None)
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -250,7 +257,7 @@ pub fn save_with_font(
     theme: crate::theme::ThemeMode,
     font: &FontSettings,
 ) -> Result<()> {
-    save_values(path, cursor, Some(theme), Some(font), None, None, None)
+    save_values(path, cursor, Some(theme), Some(font), None, None, None, None)
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -295,6 +302,7 @@ pub fn save_preferences(
         Some(theme),
         Some(font),
         Some(browser),
+        None,
         None,
         None,
     )
@@ -434,6 +442,7 @@ pub fn save_terminal_preferences(
     browser: BrowserSettings,
     shell: &ShellSettings,
     show_status_bar: bool,
+    sharing: SharingSettings,
 ) -> Result<()> {
     save_values(
         path,
@@ -443,6 +452,7 @@ pub fn save_terminal_preferences(
         Some(browser),
         Some(shell),
         Some(show_status_bar),
+        Some(sharing),
     )
 }
 
@@ -694,4 +704,30 @@ pub fn save_files(path: &Path, settings: FilesSettings) -> Result<()> {
     file.write_all(toml::to_string_pretty(&table)?.as_bytes())?;
     file.persist(path).map_err(|e| e.error)?;
     Ok(())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SharingSettings {
+    pub use_tailcat: bool,
+}
+impl Default for SharingSettings {
+    fn default() -> Self {
+        Self { use_tailcat: true }
+    }
+}
+pub fn load_sharing(path: &Path) -> Result<SharingSettings> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Default::default()),
+        Err(error) => return Err(error.into()),
+    };
+    let value: toml::Value = toml::from_str(&text)?;
+    value
+        .get("sharing")
+        .cloned()
+        .map(|value| value.try_into::<SharingSettings>())
+        .transpose()
+        .map(|value| value.unwrap_or_default())
+        .context("Invalid sharing settings")
 }

@@ -955,6 +955,13 @@ YiTerm 观看端在 **Connect to YiTerm** 连接界面开启 **Mac virtual displ
 
 ### Tenimon 扫码共享（Tailcat）
 
+**Settings → Terminal → Use yiterm-tailcat** 开关默认开启，修改后自动保存。关闭后，之后启动共享服务时不启动 `yiterm-tailcat`，也不自动弹出二维码；共享服务仍可通过 IP 地址直连。开关不改变正在运行的共享服务，需停止并重新启动共享才能应用；关闭期间不能生成新二维码。Reset Defaults 会恢复开启。配置文件（支持 `--config`）对应：
+
+```toml
+[sharing]
+use_tailcat = false
+```
+
 桌面端 **Start YiTerm Sharing…** 启动共享后自动显示二维码；Tenimon 使用
 **扫描 YiTerm 二维码** 连接。共享默认监听 `0.0.0.0:9443`，保留已有 IP 直连能力；仅需本机隧道时可显式填写
 `127.0.0.1:9443`。Tailcat 只转发该共享端口，无需额外开放公网入站端口或登录 Tailscale。原有 TLS 1.3、

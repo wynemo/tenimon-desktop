@@ -82,7 +82,7 @@ pub struct Host {
 }
 
 impl Host {
-    pub fn start(address: SocketAddr, options: Options) -> Result<Self> {
+    pub fn start(address: SocketAddr, options: Options, use_tailcat: bool) -> Result<Self> {
         #[cfg(windows)]
         {
             use yiterm::screen_share::windows::{privilege, require_user_desktop};
@@ -126,8 +126,8 @@ impl Host {
                 let process = privilege::launch(args, data_dir()?)?;
                 return Ok(Self {
                     address,
-                    pairing: super::pairing::Pairing::start(address.port()),
-                    pairing_visible: true,
+                    pairing: super::pairing::Pairing::start(address.port(), use_tailcat),
+                    pairing_visible: use_tailcat,
                     stop: None,
                     worker: None,
                     process: Some(process),
@@ -158,8 +158,8 @@ impl Host {
             })?;
         Ok(Self {
             address,
-            pairing: super::pairing::Pairing::start(address.port()),
-            pairing_visible: true,
+            pairing: super::pairing::Pairing::start(address.port(), use_tailcat),
+            pairing_visible: use_tailcat,
             stop: Some(stop),
             worker: Some(worker),
             #[cfg(windows)]

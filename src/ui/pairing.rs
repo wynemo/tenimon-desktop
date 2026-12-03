@@ -1,4 +1,5 @@
 use super::*;
+use gpui_component::Disableable;
 use crate::direct_share::pairing::{Pairing, Status};
 
 impl TerminalUi {
@@ -84,6 +85,7 @@ impl TerminalUi {
             .gap(px(8.))
             .text_size(px(12.));
         match host.pairing.status() {
+            Status::Disabled => body = body.child("yiterm-tailcat is disabled in Settings → Terminal. Connect directly using the sharing address."),
             Status::Starting => body = body.child("Preparing encrypted connection…"),
             Status::Failed => body = body.child("Connection code unavailable. Check your network and that yiterm-tailcat is installed beside YiTerm."),
             Status::Ready(invitation) => {
@@ -117,10 +119,11 @@ impl TerminalUi {
             .child(
                 Button::new("regenerate-sharing-code")
                     .label("New code")
+                    .disabled(!self.app.sharing_settings.use_tailcat)
                     .small()
                     .on_click(cx.listener(|this, _, _, cx| {
                         if let Some(host) = &mut this.share_host {
-                            host.pairing = Pairing::start(host.address.port());
+                            host.pairing = Pairing::start(host.address.port(), this.app.sharing_settings.use_tailcat);
                         }
                         cx.notify();
                     })),

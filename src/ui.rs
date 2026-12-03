@@ -975,7 +975,11 @@ impl TerminalUi {
                 )?;
                 let mut options = self.app.args.screen_share.clone();
                 options.share_read_only = read_only;
-                direct_share::host::Host::start(address, options)
+                direct_share::host::Host::start(
+                    address,
+                    options,
+                    self.app.sharing_settings.use_tailcat,
+                )
             })();
             match result {
                 Ok(host) => {
@@ -1022,6 +1026,7 @@ impl TerminalUi {
                     self.app.browser_settings,
                     &self.app.shell_settings,
                     self.app.show_status_bar,
+                    self.app.sharing_settings,
                 )
             });
         if let Err(error) = result {
@@ -1178,6 +1183,7 @@ impl TerminalUi {
         self.app.show_status_bar = true;
         self.app.browser_settings = settings::BrowserSettings::default();
         self.app.shell_settings = settings::ShellSettings::default();
+        self.app.sharing_settings = settings::SharingSettings::default();
         self.shell_select.update(cx, |select, cx| {
             select.set_selected_index(Some(IndexPath::default().row(0)), window, cx)
         });
@@ -4258,6 +4264,24 @@ impl TerminalUi {
                         ).when_some(self.shell_environment_error.clone(), |element, error| {
                             element.child(div().mt(px(4.)).text_color(gpui::rgb(0xd14343)).child(error))
                         }),
+                    ),
+            )
+            .child(divider())
+            .child(
+                row()
+                    .child(description(
+                        "Use yiterm-tailcat",
+                        "Start Tailcat with new sharing services for Tenimon QR connections. IP connections remain available when off.",
+                    ))
+                    .child(
+                        Switch::new("use-tailcat")
+                            .checked(self.app.sharing_settings.use_tailcat)
+                            .small()
+                            .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                this.app.sharing_settings.use_tailcat = *checked;
+                                this.apply_settings();
+                                cx.notify();
+                            })),
                     ),
             )
             .child(divider())
