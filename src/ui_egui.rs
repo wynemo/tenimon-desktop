@@ -2294,24 +2294,23 @@ fn show_about(
         ui.vertical_centered(|ui| {
             ui.add_space(18.0);
             let icon_id = egui::Id::new("about-app-icon");
-            let icon = ctx.data_mut(|data| {
-                data.get_temp::<egui::TextureHandle>(icon_id)
-                    .unwrap_or_else(|| {
-                        let image =
-                            image::load_from_memory(include_bytes!("../assets/icons/yiterm.png"))
-                                .expect("embedded application icon")
-                                .into_rgba8();
-                        let texture = ctx.load_texture(
-                            "about-app-icon",
-                            egui::ColorImage::from_rgba_unmultiplied(
-                                [image.width() as usize, image.height() as usize],
-                                image.as_raw(),
-                            ),
-                            egui::TextureOptions::LINEAR,
-                        );
-                        data.insert_temp(icon_id, texture.clone());
-                        texture
-                    })
+            // Release the context lock before loading a texture: load_texture
+            // accesses the context again and must not run inside data_mut.
+            let cached_icon = ctx.data_mut(|data| data.get_temp::<egui::TextureHandle>(icon_id));
+            let icon = cached_icon.unwrap_or_else(|| {
+                let image = image::load_from_memory(include_bytes!("../assets/icons/yiterm.png"))
+                    .expect("embedded application icon")
+                    .into_rgba8();
+                let texture = ctx.load_texture(
+                    "about-app-icon",
+                    egui::ColorImage::from_rgba_unmultiplied(
+                        [image.width() as usize, image.height() as usize],
+                        image.as_raw(),
+                    ),
+                    egui::TextureOptions::LINEAR,
+                );
+                ctx.data_mut(|data| data.insert_temp(icon_id, texture.clone()));
+                texture
             });
             ui.image((icon.id(), Vec2::splat(88.0)));
             ui.add_space(12.0);
