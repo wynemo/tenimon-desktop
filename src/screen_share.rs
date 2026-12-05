@@ -362,6 +362,7 @@ mod macos {
         ready: bool,
         canvas: Option<bool>,
         canvas_patches: bool,
+        canvas_deltas: bool,
         stream_quality: Option<[usize; 4]>,
         acknowledged_frame: usize,
         source: (usize, usize),
@@ -457,6 +458,9 @@ mod macos {
                                 }
                                 Event::CanvasPatches(supported) => {
                                     v.lock().unwrap().canvas_patches = supported;
+                                }
+                                Event::CanvasDeltas(supported) => {
+                                    v.lock().unwrap().canvas_deltas = supported;
                                 }
                                 Event::Canvas(supported) => {
                                     v.lock().unwrap().canvas = Some(supported)
@@ -642,6 +646,8 @@ mod macos {
         let mut stats_candidate_pixels = 0usize;
         let mut stats_uploaded_pixels = 0usize;
         let mut stats_changed_pixels = 0usize;
+        let mut total_delta_tiles = 0usize;
+        let mut total_delta_saved_bytes = 0usize;
         let input_pump = InputPump::new(o.share_read_only);
         let mut source: Option<Arc<Frame>> = None;
         let mut unlock_wait: Option<Instant> = None;
@@ -858,7 +864,7 @@ mod macos {
                         }
                         let mut tile =
                             tile_layout(id, ix, iy, grid, geo, origin, (frame.w, frame.h), canvas);
-                        let damage = tile.capture(frame, previous.as_deref().filter(|_| canvas_patches));
+                        let damage = tile.capture(frame, previous.as_deref().filter(|_| canvas_patches), input.canvas_deltas && quality == 0);
                         total_candidate_pixels += damage.candidate_pixels;
                         total_uploaded_pixels += damage.uploaded_pixels;
                         total_changed_pixels += damage.changed_pixels;
@@ -871,6 +877,8 @@ mod macos {
                 for batch in tiles.chunks_mut(4) {
                     let encoded = encoders.batch(batch, quality)?;
                     for image in encoded {
+                        total_delta_tiles += usize::from(image.delta_saved_bytes > 0);
+                        total_delta_saved_bytes += image.delta_saved_bytes;
                         total_bytes += send(&mut out, image)?;
                         total_tiles += 1;
                     }
@@ -923,6 +931,7 @@ mod macos {
                     let uploaded_pixels = total_uploaded_pixels.saturating_sub(stats_uploaded_pixels);
                     let changed_pixels = total_changed_pixels.saturating_sub(stats_changed_pixels);
                     tracing::info!(width=frame.w, height=frame.h, canvas, canvas_patches,
+                        canvas_deltas=input.canvas_deltas, total_delta_tiles, total_delta_saved_bytes,
                         candidate_pixels, uploaded_pixels, changed_pixels,
                         crop_saved_percent=if candidate_pixels == 0 { 0.0 } else { 100.0 * (1.0 - uploaded_pixels as f64 / candidate_pixels as f64) },
                         total_image_bytes=total_bytes, total_tiles,

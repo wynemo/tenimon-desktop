@@ -133,6 +133,7 @@ pub struct Graphics {
     resume_sync: bool,
     images: BTreeMap<u32, Arc<Picture>>,
     canvas_images: BTreeMap<u32, CanvasImage>,
+    delta_images: std::collections::BTreeSet<u32>,
     placements: Vec<Placement>,
     next_image: u32,
     next_anchor: u64,
@@ -157,6 +158,7 @@ impl Graphics {
             resume_sync: false,
             images: BTreeMap::new(),
             canvas_images: BTreeMap::new(),
+            delta_images: Default::default(),
             placements: Vec::new(),
             next_image: 0x80000000,
             next_anchor: 1,
@@ -399,6 +401,10 @@ impl Graphics {
                         "\x1b[?9007;{}$y",
                         if self.enabled { 1 } else { 0 }
                     ));
+                    term.graphics_reply(format!(
+                        "\x1b[?9010;{}$y",
+                        if self.enabled { 1 } else { 0 }
+                    ));
                 }
                 Action::CellCountQuery => {
                     term.graphics_reply(format!(
@@ -451,6 +457,7 @@ impl Graphics {
         self.canvas_images.retain(|id, _| {
             self.images.contains_key(id) && self.placements.iter().any(|p| p.image == *id)
         });
+        self.delta_images.retain(|id| self.images.contains_key(id));
     }
     fn command(&mut self, bytes: &[u8], term: &mut Term<Listener>) {
         let (header, payload) = bytes.split_once_byte(b';');
@@ -586,6 +593,13 @@ impl Graphics {
             return;
         }
         let original_id = get(&c, b'i', 0) as u32;
+        let delta = get(&c, b'J', 0);
+        if delta != 0 && (delta != 1 || get(&c, b'f', 32) != 24
+            || !self.canvas_images.contains_key(&original_id))
+        {
+            reply(term, &c, "EINVAL:missing canvas delta baseline");
+            return;
+        }
         let id = if original_id == 0 {
             while self.images.contains_key(&self.next_image) {
                 self.next_image = self.next_image.wrapping_add(1).max(0x80000000);
@@ -615,6 +629,11 @@ impl Graphics {
             self.remove_image(old, term);
         }
         self.images.insert(id, Arc::new(picture));
+        if delta == 1 {
+            self.delta_images.insert(id);
+        } else {
+            self.delta_images.remove(&id);
+        }
         if original_id == 0 {
             self.anonymous.insert(id);
         }
@@ -647,6 +666,7 @@ impl Graphics {
         });
         self.images.remove(&id);
         self.canvas_images.remove(&id);
+        self.delta_images.remove(&id);
         self.anonymous.remove(&id);
     }
     fn place(&mut self, c: &Controls, term: &mut Term<Listener>) -> Result<(), &'static str> {
@@ -724,12 +744,17 @@ impl Graphics {
             None
         };
         let pid = get(c, b'p', 0) as u32;
+        let delta = self.delta_images.contains(&id);
+        if delta && (canvas.is_none() || pid != 1 || w != image.width || h != image.height) {
+            return Err("EINVAL:canvas delta placement");
+        }
         // A screen-sharing image ID denotes a persistent source tile. New
         // D/E/N/O images may cover only a small rectangle inside that tile;
         // preserve the remaining pixels instead of replacing them with a hole.
         if let Some(patch) = canvas.filter(|_| pid == 1 && w == image.width && h == image.height) {
             let incoming = self.images.get(&id).unwrap().clone();
             let mut picture = incoming.clone();
+            let mut restored = false;
             if let Some(base) = self.canvas_images.get(&id) {
                 if Arc::ptr_eq(&incoming, &base.picture) {
                     // Layout-only replay uses the sender's last patch origin,
@@ -750,17 +775,32 @@ impl Graphics {
                     for row in 0..h as usize {
                         let from = row * incoming.width as usize * 4;
                         let to = (dy + row) * stride + dx * 4;
-                        target[to..to + w as usize * 4]
-                            .copy_from_slice(&incoming.rgba.as_raw()[from..from + w as usize * 4]);
+                        let destination = &mut target[to..to + w as usize * 4];
+                        let source = &incoming.rgba.as_raw()[from..from + w as usize * 4];
+                        if delta {
+                            for (old, residual) in destination.chunks_exact_mut(4).zip(source.chunks_exact(4)) {
+                                for channel in 0..3 {
+                                    old[channel] = old[channel].wrapping_add(residual[channel]);
+                                }
+                                old[3] = 255;
+                            }
+                        } else {
+                            destination.copy_from_slice(source);
+                        }
                     }
                     picture = Arc::new(Picture::new(pixels));
                     canvas = Some(base.canvas);
                     w = picture.width;
                     h = picture.height;
+                    restored = true;
                 }
+            }
+            if delta && !restored {
+                return Err("EINVAL:canvas delta outside baseline");
             }
             self.images.insert(id, picture.clone());
             self.canvas_images.insert(id, CanvasImage { canvas: canvas.unwrap(), picture });
+            self.delta_images.remove(&id);
         } else {
             self.canvas_images.remove(&id);
         }
@@ -869,6 +909,7 @@ impl Graphics {
             });
         }
         self.canvas_images.retain(|id, _| self.placements.iter().any(|p| p.image == *id));
+        self.delta_images.retain(|id| self.images.contains_key(id));
     }
     pub fn draws<'a>(&'a self, term: &Term<Listener>) -> Vec<Draw<'a>> {
         let offset = term.grid().display_offset() as f64;

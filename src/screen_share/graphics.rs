@@ -98,6 +98,7 @@ pub(super) struct Tile {
     h: usize,
     pub(super) canvas: Option<[usize; 4]>,
     pub rgb: Vec<u8>,
+    delta_rgb: Vec<u8>,
 }
 pub(super) struct CaptureDamage {
     pub candidate_pixels: usize,
@@ -105,7 +106,7 @@ pub(super) struct CaptureDamage {
     pub changed_pixels: usize,
 }
 impl Tile {
-    pub fn capture(&mut self, frame: &Frame, previous: Option<&Frame>) -> CaptureDamage {
+    pub fn capture(&mut self, frame: &Frame, previous: Option<&Frame>, deltas: bool) -> CaptureDamage {
         let candidate_pixels = self.w * self.h;
         let (mut x, mut y) = self.canvas.map_or((0, 0), |c| (c[2], c[3]));
         let mut changed_pixels = candidate_pixels;
@@ -136,6 +137,14 @@ impl Tile {
             }
         }
         self.rgb = frame.tile_rgb(x, y, self.w, self.h);
+        if deltas {
+            if let Some(old) = previous.filter(|old| old.w == frame.w && old.h == frame.h) {
+                self.delta_rgb = old.tile_rgb(x, y, self.w, self.h);
+                for (delta, new) in self.delta_rgb.iter_mut().zip(&self.rgb) {
+                    *delta = new.wrapping_sub(*delta);
+                }
+            }
+        }
         CaptureDamage { candidate_pixels, uploaded_pixels: self.w * self.h, changed_pixels }
     }
 }
@@ -144,6 +153,8 @@ pub(super) struct Encoded {
     tile: Tile,
     data: String,
     compressed: bool,
+    delta: bool,
+    pub delta_saved_bytes: usize,
 }
 fn encode(mut tile: Tile, quality: usize) -> Result<Encoded> {
     quantize::apply(&mut tile.rgb, tile.w, tile.h, quality);
@@ -152,13 +163,32 @@ fn encode(mut tile: Tile, quality: usize) -> Result<Encoded> {
     let compression = if tile.rgb.len() >= 12 * 1024 { Compression::new(3) } else { Compression::fast() };
     let mut encoder = ZlibEncoder::new(Vec::new(), compression);
     encoder.write_all(&tile.rgb)?;
-    let zipped = encoder.finish()?;
-    let compressed = zipped.len() < tile.rgb.len();
+    let mut zipped = encoder.finish()?;
+    let mut compressed = zipped.len() < tile.rgb.len();
+    let mut delta = false;
+    let mut delta_saved_bytes = 0;
+    // Temporal residuals turn unchanged pixels into zeroes and small RGB
+    // changes into small values. Never change the lossless pixel baseline.
+    if quality == 0 && !tile.delta_rgb.is_empty() {
+        let mut encoder = ZlibEncoder::new(Vec::new(), compression);
+        encoder.write_all(&tile.delta_rgb)?;
+        let residual = encoder.finish()?;
+        let original_size = zipped.len().min(tile.rgb.len());
+        if residual.len() + 16 < original_size {
+            delta_saved_bytes = original_size - residual.len();
+            zipped = residual;
+            compressed = true;
+            delta = true;
+        }
+    }
+    tile.delta_rgb.clear();
     let data = STANDARD.encode(if compressed { &zipped } else { &tile.rgb });
     Ok(Encoded {
         tile,
         data,
         compressed,
+        delta,
+        delta_saved_bytes,
     })
 }
 pub(super) struct EncoderPool {
@@ -204,6 +234,7 @@ impl EncoderPool {
                 h: t.h,
                 canvas: t.canvas,
                 rgb: std::mem::take(&mut t.rgb),
+                delta_rgb: std::mem::take(&mut t.delta_rgb),
             };
             self.jobs
                 .as_ref()
@@ -260,6 +291,7 @@ pub(super) fn tile_layout(
         h: (iy + 1) * sh / ny - y,
         canvas: canvas.then_some([sw, sh, x, y]),
         rgb: Vec::new(),
+        delta_rgb: Vec::new(),
     }
 }
 pub(super) fn place(out: &mut impl Write, t: &Tile) -> Result<()> {
@@ -288,12 +320,13 @@ pub(super) fn send(out: &mut impl Write, image: Encoded) -> Result<usize> {
         if index == 0 {
             write!(
                 sequence,
-                "\x1b_Ga=t,f=24,s={},v={},i={},q=2,m={}{};",
+                "\x1b_Ga=t,f=24,s={},v={},i={},q=2,m={}{}{};",
                 t.w,
                 t.h,
                 t.id,
                 usize::from(n > 1),
-                if image.compressed { ",o=z" } else { "" }
+                if image.compressed { ",o=z" } else { "" },
+                if image.delta { ",J=1" } else { "" }
             )?;
         } else {
             write!(sequence, "\x1b_Gm={},q=2;", usize::from(index + 1 < n))?;
