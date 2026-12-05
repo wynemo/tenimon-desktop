@@ -46,6 +46,7 @@ pub(super) struct View {
     canvas: bool,
     canvas_patches: bool,
     canvas_deltas: bool,
+    canvas_replay: bool,
     cells: (usize, usize),
     origin: (usize, usize),
     cell: (f64, f64),
@@ -53,7 +54,7 @@ pub(super) struct View {
 }
 
 impl View {
-    fn new(size: PtySize, canvas: bool, canvas_patches: bool, canvas_deltas: bool, source: (usize, usize)) -> Self {
+    fn new(size: PtySize, canvas: bool, canvas_patches: bool, canvas_deltas: bool, canvas_replay: bool, source: (usize, usize)) -> Self {
         let pitch = |pixels: u16, cells: u16, fallback: f64| {
             if pixels == 0 {
                 fallback
@@ -75,6 +76,7 @@ impl View {
             canvas,
             canvas_patches: canvas && canvas_patches,
             canvas_deltas: canvas && canvas_patches && canvas_deltas,
+            canvas_replay: canvas && canvas_patches && canvas_replay,
             cells,
             origin,
             cell,
@@ -109,6 +111,7 @@ impl View {
 
 struct Renderer {
     encoders: EncoderPool,
+    replay: ReplaySender,
     previous: Option<Frame>,
     previous_view: Option<View>,
     previous_grid: (usize, usize),
@@ -119,6 +122,7 @@ impl Renderer {
     fn new() -> Self {
         Self {
             encoders: EncoderPool::new(),
+            replay: ReplaySender::new(),
             previous: None,
             previous_view: None,
             previous_grid: (0, 0),
@@ -146,6 +150,7 @@ impl Renderer {
                 .is_none_or(|old| old.source != view.source || old.canvas != view.canvas || old.canvas_patches != view.canvas_patches);
         let moved = self.previous_view != Some(view);
         let mut out = Vec::new();
+        self.replay.configure(&mut out, view.canvas_replay)?;
         out.extend_from_slice(b"\x1b[?2026h");
         if reset {
             delete(&mut out, self.previous_grid.0 * self.previous_grid.1)?;
@@ -189,7 +194,7 @@ impl Renderer {
     }
 
     fn flush(
-        &self,
+        &mut self,
         batch: &mut Vec<Tile>,
         quality: usize,
         out: &mut Vec<u8>,
@@ -197,7 +202,7 @@ impl Renderer {
     ) -> Result<()> {
         if !batch.is_empty() {
             for image in self.encoders.batch(batch, quality)? {
-                send(out, image)?;
+                self.replay.send(out, image, quality)?;
             }
             batch.clear();
         }
@@ -223,6 +228,7 @@ pub(super) fn stream(
     let mut canvas = None;
     let mut canvas_patches = false;
     let mut canvas_deltas = false;
+    let mut canvas_replay = false;
     let mut shown = None;
     let fixed = match options.share_quality.as_deref() {
         Some("auto") => None,
@@ -306,6 +312,7 @@ pub(super) fn stream(
                 Event::Canvas(value) => canvas = Some(value),
                 Event::CanvasPatches(value) => canvas_patches = value,
                 Event::CanvasDeltas(value) => canvas_deltas = value,
+                Event::CanvasReplay(value) => canvas_replay = value,
                 Event::FrameAcknowledged(sequence) => acknowledged_frame = acknowledged_frame.max(sequence),
                 Event::StreamQuality([width, rate, quantization, acknowledgments]) => {
                     acknowledge_pictures = acknowledgments != 0;
@@ -390,7 +397,7 @@ pub(super) fn stream(
                 }
                 Err(error) => return Err(error),
             };
-            let view = View::new(size, canvas.unwrap_or(false), canvas_patches, canvas_deltas, (frame.w, frame.h));
+            let view = View::new(size, canvas.unwrap_or(false), canvas_patches, canvas_deltas, canvas_replay, (frame.w, frame.h));
             renderer.frame(frame, view, quality, output)?;
             frame_sequence = frame_sequence.wrapping_add(1);
             if acknowledge_pictures {

@@ -2,6 +2,7 @@
 use super::{Listener, Processor, Term};
 use alacritty_terminal::{grid::Dimensions, vte::ansi::Handler};
 use base64::{Engine, engine::general_purpose::STANDARD};
+use yiterm::screen_share::replay::{ReplayStore, SLOTS};
 use std::{
     collections::{BTreeMap, VecDeque},
     io::Read,
@@ -134,6 +135,8 @@ pub struct Graphics {
     images: BTreeMap<u32, Arc<Picture>>,
     canvas_images: BTreeMap<u32, CanvasImage>,
     delta_images: std::collections::BTreeSet<u32>,
+    replay_images: ReplayStore<image::RgbaImage>,
+    replay_pending: BTreeMap<u32, u16>,
     placements: Vec<Placement>,
     next_image: u32,
     next_anchor: u64,
@@ -159,6 +162,8 @@ impl Graphics {
             images: BTreeMap::new(),
             canvas_images: BTreeMap::new(),
             delta_images: Default::default(),
+            replay_images: ReplayStore::new(),
+            replay_pending: BTreeMap::new(),
             placements: Vec::new(),
             next_image: 0x80000000,
             next_anchor: 1,
@@ -405,6 +410,10 @@ impl Graphics {
                         "\x1b[?9010;{}$y",
                         if self.enabled { 1 } else { 0 }
                     ));
+                    term.graphics_reply(format!(
+                        "\x1b[?9011;{}$y",
+                        if self.enabled { 1 } else { 0 }
+                    ));
                 }
                 Action::CellCountQuery => {
                     term.graphics_reply(format!(
@@ -458,6 +467,7 @@ impl Graphics {
             self.images.contains_key(id) && self.placements.iter().any(|p| p.image == *id)
         });
         self.delta_images.retain(|id| self.images.contains_key(id));
+        self.replay_pending.retain(|id, _| self.images.contains_key(id));
     }
     fn command(&mut self, bytes: &[u8], term: &mut Term<Listener>) {
         let (header, payload) = bytes.split_once_byte(b';');
@@ -474,6 +484,30 @@ impl Graphics {
             return;
         }
         let action = get(&c, b'a', b't' as i64) as u8;
+        if action == b'c' {
+            self.replay_images.clear();
+            self.replay_pending.clear();
+            return;
+        }
+        if action == b'r' {
+            let token = get(&c, b'K', 0);
+            if !(1..=i64::from(SLOTS)).contains(&token) || get(&c, b'i', 0) == 0 {
+                reply(term, &c, "EINVAL:replay reference");
+                return;
+            }
+            let Some(pixels) = self.replay_images.get(token as u16).cloned() else {
+                reply(term, &c, "ENOENT:replay reference");
+                return;
+            };
+            // Replayed pixels are absolute, even if the original upload used a
+            // temporal residual. Restore them through the normal canvas path.
+            c.insert(b'a', i64::from(b't'));
+            c.insert(b'f', 32);
+            c.remove(&b'K');
+            c.remove(&b'J');
+            self.finish(c, Ok(Picture::new(pixels)), term);
+            return;
+        }
         if action == b'd' {
             self.delete(&c, term);
             return;
@@ -593,6 +627,11 @@ impl Graphics {
             return;
         }
         let original_id = get(&c, b'i', 0) as u32;
+        let replay_token = get(&c, b'K', 0);
+        if c.contains_key(&b'K') && (!(1..=i64::from(SLOTS)).contains(&replay_token) || original_id == 0) {
+            reply(term, &c, "EINVAL:replay slot");
+            return;
+        }
         let delta = get(&c, b'J', 0);
         if delta != 0 && (delta != 1 || get(&c, b'f', 32) != 24
             || !self.canvas_images.contains_key(&original_id))
@@ -629,6 +668,11 @@ impl Graphics {
             self.remove_image(old, term);
         }
         self.images.insert(id, Arc::new(picture));
+        if replay_token > 0 {
+            self.replay_pending.insert(id, replay_token as u16);
+        } else {
+            self.replay_pending.remove(&id);
+        }
         if delta == 1 {
             self.delta_images.insert(id);
         } else {
@@ -667,6 +711,7 @@ impl Graphics {
         self.images.remove(&id);
         self.canvas_images.remove(&id);
         self.delta_images.remove(&id);
+        self.replay_pending.remove(&id);
         self.anonymous.remove(&id);
     }
     fn place(&mut self, c: &Controls, term: &mut Term<Listener>) -> Result<(), &'static str> {
@@ -798,11 +843,23 @@ impl Graphics {
             if delta && !restored {
                 return Err("EINVAL:canvas delta outside baseline");
             }
+            if let Some(token) = self.replay_pending.remove(&id) {
+                // Cache reconstructed absolute patch pixels, not residuals or
+                // the whole accumulated tile. Sender and viewer charge RGBA
+                // bytes identically and insert in stream order.
+                let origin = canvas.unwrap();
+                let pixels = image::imageops::crop_imm(
+                    &picture.rgba, patch.x - origin.x, patch.y - origin.y,
+                    incoming.width, incoming.height,
+                ).to_image();
+                self.replay_images.insert(token, incoming.width as usize, incoming.height as usize, pixels);
+            }
             self.images.insert(id, picture.clone());
             self.canvas_images.insert(id, CanvasImage { canvas: canvas.unwrap(), picture });
             self.delta_images.remove(&id);
         } else {
             self.canvas_images.remove(&id);
+            self.replay_pending.remove(&id);
         }
         self.placements.retain(|p| {
             if p.image == id && pid != 0 && p.id == pid {

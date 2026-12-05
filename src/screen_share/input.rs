@@ -28,6 +28,7 @@ pub enum Event {
     Canvas(bool),
     CanvasPatches(bool),
     CanvasDeltas(bool),
+    CanvasReplay(bool),
     StreamQuality([usize; 4]),
     FrameAcknowledged(usize),
     #[cfg(windows)]
@@ -164,6 +165,9 @@ impl Decoder {
                 }
                 if final_byte == b'y' && text.starts_with("?9010;") {
                     return Some(Event::CanvasDeltas(matches!(text, "?9010;1$" | "?9010;2$")));
+                }
+                if final_byte == b'y' && text.starts_with("?9011;") {
+                    return Some(Event::CanvasReplay(matches!(text, "?9011;1$" | "?9011;2$")));
                 }
                 if final_byte == b't' && text.starts_with("?9009;") {
                     if let Ok(sequence) = text[6..].parse::<usize>() { return Some(Event::FrameAcknowledged(sequence)); }

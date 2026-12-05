@@ -3,6 +3,8 @@ use anyhow::Result;
 mod quantize;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use flate2::{Compression, write::ZlibEncoder};
+use sha2::{Digest, Sha256};
+use super::replay::{ReplayStore, BYTE_LIMIT, SLOTS};
 use std::{
     io::Write,
     sync::{Arc, Mutex},
@@ -155,6 +157,7 @@ pub(super) struct Encoded {
     compressed: bool,
     delta: bool,
     pub delta_saved_bytes: usize,
+    cache_token: Option<u16>,
 }
 fn encode(mut tile: Tile, quality: usize) -> Result<Encoded> {
     quantize::apply(&mut tile.rgb, tile.w, tile.h, quality);
@@ -189,7 +192,73 @@ fn encode(mut tile: Tile, quality: usize) -> Result<Encoded> {
         compressed,
         delta,
         delta_saved_bytes,
+        cache_token: None,
     })
+}
+
+struct Snapshot {
+    w: usize,
+    h: usize,
+    hash: [u8; 32],
+    rgb: Vec<u8>,
+}
+
+pub(super) struct ReplaySender {
+    store: ReplayStore<Snapshot>,
+    enabled: bool,
+    next_token: u16,
+    pub hits: usize,
+    pub saved_base64_bytes: usize,
+}
+
+pub(super) struct SentImage {
+    pub bytes: usize,
+    pub delta_saved_bytes: usize,
+    pub reused_pixels: usize,
+}
+
+impl ReplaySender {
+    pub fn new() -> Self {
+        Self { store: ReplayStore::new(), enabled: false, next_token: 1, hits: 0, saved_base64_bytes: 0 }
+    }
+
+    pub fn configure(&mut self, out: &mut impl Write, enabled: bool) -> Result<()> {
+        if enabled != self.enabled {
+            // Establish a fresh namespace when a new connection enables replay.
+            // Periodic capability replies must not reset an active cache.
+            out.write_all(b"\x1b_Ga=c,q=2;\x1b\\")?;
+            self.store.clear();
+            self.next_token = 1;
+            self.enabled = enabled;
+        }
+        Ok(())
+    }
+
+    pub fn send(&mut self, out: &mut impl Write, mut image: Encoded, quality: usize) -> Result<SentImage> {
+        if self.enabled && quality == 0 && image.tile.canvas.is_some()
+            && image.tile.w * image.tile.h * 4 <= BYTE_LIMIT
+        {
+            let hash: [u8; 32] = Sha256::digest(&image.tile.rgb).into();
+            let tile = &image.tile;
+            if let Some(token) = self.store.find(|old| old.w == tile.w && old.h == tile.h
+                && old.hash == hash && old.rgb == tile.rgb)
+            {
+                write!(out, "\x1b_Ga=r,i={},K={token},q=2;\x1b\\", tile.id)?;
+                place(out, tile)?;
+                self.hits += 1;
+                self.saved_base64_bytes += image.data.len();
+                return Ok(SentImage { bytes: 0, delta_saved_bytes: 0, reused_pixels: tile.w * tile.h });
+            }
+            let token = self.next_token;
+            self.next_token = self.next_token % SLOTS + 1;
+            self.store.insert(token, tile.w, tile.h, Snapshot {
+                w: tile.w, h: tile.h, hash, rgb: tile.rgb.clone(),
+            });
+            image.cache_token = Some(token);
+        }
+        let delta_saved_bytes = image.delta_saved_bytes;
+        Ok(SentImage { bytes: send(out, image)?, delta_saved_bytes, reused_pixels: 0 })
+    }
 }
 pub(super) struct EncoderPool {
     jobs: Option<std::sync::mpsc::SyncSender<(Tile, usize)>>,
@@ -320,13 +389,14 @@ pub(super) fn send(out: &mut impl Write, image: Encoded) -> Result<usize> {
         if index == 0 {
             write!(
                 sequence,
-                "\x1b_Ga=t,f=24,s={},v={},i={},q=2,m={}{}{};",
+                "\x1b_Ga=t,f=24,s={},v={},i={},q=2,m={}{}{}{};",
                 t.w,
                 t.h,
                 t.id,
                 usize::from(n > 1),
                 if image.compressed { ",o=z" } else { "" },
-                if image.delta { ",J=1" } else { "" }
+                if image.delta { ",J=1" } else { "" },
+                image.cache_token.map_or_else(String::new, |token| format!(",K={token}"))
             )?;
         } else {
             write!(sequence, "\x1b_Gm={},q=2;", usize::from(index + 1 < n))?;

@@ -7,6 +7,8 @@ mod desktop;
 mod graphics;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 mod input;
+#[doc(hidden)]
+pub mod replay;
 #[cfg(target_os = "linux")]
 pub mod linux;
 #[cfg(target_os = "macos")]
@@ -363,6 +365,7 @@ mod macos {
         canvas: Option<bool>,
         canvas_patches: bool,
         canvas_deltas: bool,
+        canvas_replay: bool,
         stream_quality: Option<[usize; 4]>,
         acknowledged_frame: usize,
         source: (usize, usize),
@@ -461,6 +464,9 @@ mod macos {
                                 }
                                 Event::CanvasDeltas(supported) => {
                                     v.lock().unwrap().canvas_deltas = supported;
+                                }
+                                Event::CanvasReplay(supported) => {
+                                    v.lock().unwrap().canvas_replay = supported;
                                 }
                                 Event::Canvas(supported) => {
                                     v.lock().unwrap().canvas = Some(supported)
@@ -602,6 +608,7 @@ mod macos {
         // below still deliver each encoded batch and control response promptly.
         let mut out = std::io::BufWriter::with_capacity(16 * 1024, std::io::stdout());
         let encoders = EncoderPool::new();
+        let mut replay = ReplaySender::new();
         out.write_all(b"\x1b]777;yiterm;quality=2\x1b\\\x1b[14t\x1b[16t\x1b[18t\x1b[?9002$p")?;
         if !o.share_read_only {
             out.write_all(b"\x1b[?1003h\x1b[?1006h\x1b[?1016h\x1b[?2004h")?;
@@ -781,6 +788,7 @@ mod macos {
                 )?;
                 let canvas = input.canvas == Some(true);
                 let canvas_patches = canvas && input.canvas_patches;
+                replay.configure(&mut out, canvas_patches && input.canvas_replay)?;
                 let grid = if canvas { layout(frame.w, frame.h) } else { (1, 1) };
                 let (available_cols, available_rows) = geometry(None, None, None, input.grid)?;
                 let origin = (
@@ -877,10 +885,12 @@ mod macos {
                 for batch in tiles.chunks_mut(4) {
                     let encoded = encoders.batch(batch, quality)?;
                     for image in encoded {
-                        total_delta_tiles += usize::from(image.delta_saved_bytes > 0);
-                        total_delta_saved_bytes += image.delta_saved_bytes;
-                        total_bytes += send(&mut out, image)?;
-                        total_tiles += 1;
+                        let sent = replay.send(&mut out, image, quality)?;
+                        total_delta_tiles += usize::from(sent.delta_saved_bytes > 0);
+                        total_delta_saved_bytes += sent.delta_saved_bytes;
+                        total_bytes += sent.bytes;
+                        total_uploaded_pixels -= sent.reused_pixels;
+                        total_tiles += usize::from(sent.bytes > 0);
                     }
                     out.flush()?;
                     if STOP.load(Ordering::Relaxed) {
@@ -932,6 +942,7 @@ mod macos {
                     let changed_pixels = total_changed_pixels.saturating_sub(stats_changed_pixels);
                     tracing::info!(width=frame.w, height=frame.h, canvas, canvas_patches,
                         canvas_deltas=input.canvas_deltas, total_delta_tiles, total_delta_saved_bytes,
+                        canvas_replay=input.canvas_replay, replay_hits=replay.hits, replay_saved_base64_bytes=replay.saved_base64_bytes,
                         candidate_pixels, uploaded_pixels, changed_pixels,
                         crop_saved_percent=if candidate_pixels == 0 { 0.0 } else { 100.0 * (1.0 - uploaded_pixels as f64 / candidate_pixels as f64) },
                         total_image_bytes=total_bytes, total_tiles,
