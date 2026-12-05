@@ -76,16 +76,16 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
         var content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
         let virtualID = value("--virtual-display-id").flatMap(UInt32.init)
         if let virtualID {
-            for _ in 0..<20 where !content.displays.contains(where: { $0.displayID == captureSourceID(virtualID) }) {
+            for _ in 0..<20 where !content.displays.contains(where: { $0.displayID == virtualID }) {
                 try await Task.sleep(nanoseconds: 100_000_000)
                 guard !Task.isCancelled else { return }
                 content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
             }
-            guard CGDisplayVendorNumber(virtualID) == 0x5949, CGDisplayIsOnline(virtualID) != 0,
-                  content.displays.contains(where: { $0.displayID == captureSourceID(virtualID) }),
-                  value("--display").flatMap(UInt32.init) == virtualID else {
-                throw CaptureFailure(message: "The iPad virtual display is unavailable; physical display capture was not started")
+            guard value("--display").flatMap(UInt32.init) == virtualID,
+                  value("--window") == nil else {
+                throw CaptureFailure(message: "Virtual desktop capture requires its own display ID and cannot capture a window")
             }
+            _ = try virtualCaptureDisplay(virtualID, in: content)
         }
         guard !Task.isCancelled else { return }
         if args.contains("--list") {
@@ -119,7 +119,7 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
             width = max(1, Int(window.frame.width * pixelScale)); height = max(1, Int(window.frame.height * pixelScale))
         } else {
             let id = value("--display").flatMap(UInt32.init)
-            let captureID = id.map { captureSourceID($0) }
+            let captureID = id.map { virtualID != nil ? $0 : captureSourceID($0) }
             guard let display = content.displays.first(where: { captureID == nil || $0.displayID == captureID }) else { throw CaptureFailure(message: "No available display / active desktop session") }
             filter = SCContentFilter(display: display, excludingWindows: [])
             selectedDisplay = id ?? display.displayID
@@ -155,6 +155,10 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
         capture.stream = stream
         try stream.addStreamOutput(capture, type: .screen, sampleHandlerQueue: capture.queue)
         try await stream.startCapture()
+        if let virtualID {
+            let message = "YiTerm: capturing virtual display id=\(virtualID) mirror-source=\(CGDisplayMirrorsDisplay(virtualID)) pixels=\(config.width)x\(config.height)\n"
+            FileHandle.standardError.write(Data(message.utf8))
+        }
         if Task.isCancelled { try? await stream.stopCapture(); return }
         // Keep delegate and stream alive while AppKit's main run loop services ScreenCaptureKit.
         activeCapture = capture
@@ -176,7 +180,16 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
                         let sources = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
                         guard !Task.isCancelled && !stopping else { break }
                         let filter: SCContentFilter
-                        if let id = capture.displayID, let source = sources.displays.first(where: { $0.displayID == captureSourceID(id) }) {
+                        if let id = capture.displayID {
+                            let source: SCDisplay
+                            if capture.isVirtualDisplay {
+                                source = try virtualCaptureDisplay(id, in: sources)
+                            } else {
+                                guard let display = sources.displays.first(where: { $0.displayID == captureSourceID(id) }) else {
+                                    throw CaptureFailure(message: "Original capture display no longer exists after unlock")
+                                }
+                                source = display
+                            }
                             filter = SCContentFilter(display: source, excludingWindows: [])
                         } else if let id = capture.windowID, let source = sources.windows.first(where: { $0.windowID == id }) {
                             filter = SCContentFilter(desktopIndependentWindow: source)

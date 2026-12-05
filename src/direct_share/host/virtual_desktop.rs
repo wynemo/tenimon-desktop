@@ -63,6 +63,9 @@ impl VirtualDesktop {
         let reply: serde_json::Value = serde_json::from_str(&line)
             .context("Invalid virtual display owner reply")?;
         if let Some(error) = reply.get("error").and_then(|value| value.as_str()) {
+            if let Some(code) = reply.get("code").and_then(|value| value.as_i64()) {
+                anyhow::bail!("Mac virtual display: {error} (CoreGraphics code {code})");
+            }
             anyhow::bail!("Mac virtual display: {error}");
         }
         let id = reply.get("id").and_then(|value| value.as_u64())

@@ -40,7 +40,6 @@ pub struct Picture {
     pub height: u32,
     #[cfg(not(target_os = "linux"))]
     pub render: Arc<gpui::RenderImage>,
-    #[cfg(target_os = "linux")]
     rgba: image::RgbaImage,
     #[cfg(target_os = "linux")]
     texture: std::sync::OnceLock<eframe::egui::TextureHandle>,
@@ -53,17 +52,21 @@ impl Picture {
             #[cfg(not(target_os = "linux"))]
             render: {
                 // GPUI's sprite shader expects BGRA bytes.
-                let mut bgra = rgba;
+                let mut bgra = rgba.clone();
                 for pixel in bgra.pixels_mut() {
                     pixel.0.swap(0, 2);
                 }
                 Arc::new(gpui::RenderImage::new(vec![image::Frame::new(bgra)]))
             },
-            #[cfg(target_os = "linux")]
             rgba,
             #[cfg(target_os = "linux")]
             texture: Default::default(),
         }
+    }
+    fn cache_bytes(&self) -> usize {
+        // Desktop backends retain CPU pixels for canvas patch composition in
+        // addition to the render image. Include both in the existing budget.
+        self.width as usize * self.height as usize * if cfg!(target_os = "linux") { 4 } else { 8 }
     }
     #[cfg(target_os = "linux")]
     pub fn texture(&self, cx: &eframe::egui::Context) -> eframe::egui::TextureId {
@@ -81,11 +84,16 @@ impl Picture {
             .id()
     }
 }
+#[derive(Clone, Copy)]
 struct Canvas {
     width: u32,
     height: u32,
     x: u32,
     y: u32,
+}
+struct CanvasImage {
+    canvas: Canvas,
+    picture: Arc<Picture>,
 }
 struct Placement {
     anchor: u64,
@@ -124,6 +132,7 @@ pub struct Graphics {
     decoder: Option<Decoder>,
     resume_sync: bool,
     images: BTreeMap<u32, Arc<Picture>>,
+    canvas_images: BTreeMap<u32, CanvasImage>,
     placements: Vec<Placement>,
     next_image: u32,
     next_anchor: u64,
@@ -147,6 +156,7 @@ impl Graphics {
             decoder: None,
             resume_sync: false,
             images: BTreeMap::new(),
+            canvas_images: BTreeMap::new(),
             placements: Vec::new(),
             next_image: 0x80000000,
             next_anchor: 1,
@@ -385,6 +395,10 @@ impl Graphics {
                         "\x1b[?9002;{}$y",
                         if self.enabled { 1 } else { 0 }
                     ));
+                    term.graphics_reply(format!(
+                        "\x1b[?9007;{}$y",
+                        if self.enabled { 1 } else { 0 }
+                    ));
                 }
                 Action::CellCountQuery => {
                     term.graphics_reply(format!(
@@ -434,6 +448,9 @@ impl Graphics {
             !self.anonymous.contains(id) || self.placements.iter().any(|p| p.image == *id)
         });
         self.anonymous.retain(|id| self.images.contains_key(id));
+        self.canvas_images.retain(|id, _| {
+            self.images.contains_key(id) && self.placements.iter().any(|p| p.image == *id)
+        });
     }
     fn command(&mut self, bytes: &[u8], term: &mut Term<Listener>) {
         let (header, payload) = bytes.split_once_byte(b';');
@@ -585,12 +602,12 @@ impl Graphics {
             .images
             .get(&id)
             .is_some_and(|old| old.width == picture.width && old.height == picture.height);
-        if same_size {
+        if same_size || self.canvas_images.contains_key(&id) {
             self.images.remove(&id);
         } else {
             self.remove_image(id, term);
         }
-        let bytes = picture.width as usize * picture.height as usize * 4;
+        let bytes = picture.cache_bytes();
         while self.cache_size() + bytes > CACHE_BYTES || self.images.len() >= 256 {
             let Some(old) = self.images.keys().next().copied() else {
                 break;
@@ -613,8 +630,11 @@ impl Graphics {
     fn cache_size(&self) -> usize {
         self.images
             .values()
-            .map(|i| i.width as usize * i.height as usize * 4)
-            .sum()
+            .map(|i| i.cache_bytes())
+            .sum::<usize>()
+            + self.canvas_images.iter().filter(|(id, base)| {
+                self.images.get(id).is_none_or(|current| !Arc::ptr_eq(current, &base.picture))
+            }).map(|(_, base)| base.picture.cache_bytes()).sum::<usize>()
     }
     fn remove_image(&mut self, id: u32, term: &mut Term<Listener>) {
         self.placements.retain(|p| {
@@ -626,6 +646,7 @@ impl Graphics {
             }
         });
         self.images.remove(&id);
+        self.canvas_images.remove(&id);
         self.anonymous.remove(&id);
     }
     fn place(&mut self, c: &Controls, term: &mut Term<Listener>) -> Result<(), &'static str> {
@@ -639,8 +660,8 @@ impl Graphics {
         if x >= image.width || y >= image.height {
             return Err("EINVAL:source rectangle");
         }
-        let w = (get(c, b'w', (image.width - x) as i64) as u32).min(image.width - x);
-        let h = (get(c, b'h', (image.height - y) as i64) as u32).min(image.height - y);
+        let mut w = (get(c, b'w', (image.width - x) as i64) as u32).min(image.width - x);
+        let mut h = (get(c, b'h', (image.height - y) as i64) as u32).min(image.height - y);
         if w == 0 || h == 0 {
             return Err("EINVAL:empty source");
         }
@@ -655,7 +676,7 @@ impl Graphics {
         {
             return Err("EINVAL:placement dimensions");
         }
-        let canvas = if [b'D', b'E', b'N', b'O']
+        let mut canvas = if [b'D', b'E', b'N', b'O']
             .iter()
             .any(|key| c.contains_key(key))
         {
@@ -665,12 +686,20 @@ impl Graphics {
             {
                 return Err("EINVAL:incomplete canvas");
             }
-            let (width, height, cx, cy) = (
+            let (width, height, mut cx, mut cy) = (
                 get(c, b'D', 0) as u32,
                 get(c, b'E', 0) as u32,
                 get(c, b'N', 0) as u32,
                 get(c, b'O', 0) as u32,
             );
+            if let Some(base) = self.canvas_images.get(&id) {
+                if Arc::ptr_eq(image, &base.picture)
+                    && width == base.canvas.width && height == base.canvas.height
+                {
+                    cx = base.canvas.x;
+                    cy = base.canvas.y;
+                }
+            }
             if width == 0
                 || height == 0
                 || width > 65535
@@ -695,6 +724,46 @@ impl Graphics {
             None
         };
         let pid = get(c, b'p', 0) as u32;
+        // A screen-sharing image ID denotes a persistent source tile. New
+        // D/E/N/O images may cover only a small rectangle inside that tile;
+        // preserve the remaining pixels instead of replacing them with a hole.
+        if let Some(patch) = canvas.filter(|_| pid == 1 && w == image.width && h == image.height) {
+            let incoming = self.images.get(&id).unwrap().clone();
+            let mut picture = incoming.clone();
+            if let Some(base) = self.canvas_images.get(&id) {
+                if Arc::ptr_eq(&incoming, &base.picture) {
+                    // Layout-only replay uses the sender's last patch origin,
+                    // while our image contains the whole accumulated tile.
+                    canvas = Some(base.canvas);
+                    w = base.picture.width;
+                    h = base.picture.height;
+                } else if patch.width == base.canvas.width && patch.height == base.canvas.height
+                    && patch.x >= base.canvas.x && patch.y >= base.canvas.y
+                    && u64::from(patch.x) + u64::from(w) <= u64::from(base.canvas.x) + u64::from(base.picture.width)
+                    && u64::from(patch.y) + u64::from(h) <= u64::from(base.canvas.y) + u64::from(base.picture.height)
+                {
+                    let mut pixels = base.picture.rgba.clone();
+                    let dx = (patch.x - base.canvas.x) as usize;
+                    let dy = (patch.y - base.canvas.y) as usize;
+                    let stride = base.picture.width as usize * 4;
+                    let target: &mut [u8] = pixels.as_mut();
+                    for row in 0..h as usize {
+                        let from = row * incoming.width as usize * 4;
+                        let to = (dy + row) * stride + dx * 4;
+                        target[to..to + w as usize * 4]
+                            .copy_from_slice(&incoming.rgba.as_raw()[from..from + w as usize * 4]);
+                    }
+                    picture = Arc::new(Picture::new(pixels));
+                    canvas = Some(base.canvas);
+                    w = picture.width;
+                    h = picture.height;
+                }
+            }
+            self.images.insert(id, picture.clone());
+            self.canvas_images.insert(id, CanvasImage { canvas: canvas.unwrap(), picture });
+        } else {
+            self.canvas_images.remove(&id);
+        }
         self.placements.retain(|p| {
             if p.image == id && pid != 0 && p.id == pid {
                 term.remove_graphics_anchor(p.anchor);
@@ -799,6 +868,7 @@ impl Graphics {
                 !removed.contains(id) || self.placements.iter().any(|p| p.image == *id)
             });
         }
+        self.canvas_images.retain(|id, _| self.placements.iter().any(|p| p.image == *id));
     }
     pub fn draws<'a>(&'a self, term: &Term<Listener>) -> Vec<Draw<'a>> {
         let offset = term.grid().display_offset() as f64;

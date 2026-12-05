@@ -2,11 +2,21 @@ import AppKit
 import CoreGraphics
 import ScreenCaptureKit
 
-// A mirror follower is online but not independently drawable. Resolve the
-// actual drawing source for capture and input, retaining the owned virtual ID.
+// Resolve mirrored coordinates for remote input and ordinary screen sharing.
+// Virtual desktop capture must keep its own display ID, even in a mirror set.
 func captureSourceID(_ display: CGDirectDisplayID) -> CGDirectDisplayID {
     let source = CGDisplayMirrorsDisplay(display)
     return source == kCGNullDirectDisplay ? display : source
+}
+
+@available(macOS 13.0, *)
+func virtualCaptureDisplay(_ id: CGDirectDisplayID, in content: SCShareableContent) throws -> SCDisplay {
+    guard CGDisplayVendorNumber(id) == 0x5949, CGDisplayIsOnline(id) != 0,
+          let display = content.displays.first(where: { $0.displayID == id }) else {
+        let available = content.displays.map { String($0.displayID) }.joined(separator: ",")
+        throw CaptureFailure(message: "ScreenCaptureKit cannot capture the iPad virtual display \(id) (mirror source: \(CGDisplayMirrorsDisplay(id)); available displays: \(available)). Physical display capture was not started.")
+    }
+    return display
 }
 
 // The listener owns the virtual display. Its capture child only follows that
@@ -32,22 +42,22 @@ final class VirtualDesktopCapture {
             releasePointer(capture)
             do {
                 let sources = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-                guard !Task.isCancelled, !stopping,
-                      let source = sources.displays.first(where: { $0.displayID == captureSourceID(id) }) else { return }
+                guard !Task.isCancelled, !stopping else { return }
+                let source = try virtualCaptureDisplay(id, in: sources)
                 let filter = SCContentFilter(display: source, excludingWindows: [])
                 let w: Double, h: Double
                 if #available(macOS 14.0, *) {
                     w = filter.contentRect.width * Double(filter.pointPixelScale)
                     h = filter.contentRect.height * Double(filter.pointPixelScale)
                 } else {
-                    guard let mode = CGDisplayCopyDisplayMode(captureSourceID(id)) else { return }
+                    guard let mode = CGDisplayCopyDisplayMode(id) else { return }
                     w = Double(mode.pixelWidth); h = Double(mode.pixelHeight)
                 }
                 guard w > 0, h > 0, w <= 3840, h <= 3840 else {
                     throw CaptureFailure(message: "Virtual display exceeds the capture memory budget")
                 }
-                // Viewport changes must not repeatedly restart an unchanged
-                // mirror source or downgrade its Retina capture dimensions.
+                // Keep the virtual display's own Retina dimensions. Viewport
+                // changes must not restart an unchanged capture.
                 if configuration.width == Int(w), configuration.height == Int(h) { return }
                 configuration.width = Int(w); configuration.height = Int(h)
                 try await stream.updateContentFilter(filter)

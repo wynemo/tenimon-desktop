@@ -346,13 +346,14 @@ async fn serve(
     let compressed = transport::negotiated(&stream);
     #[cfg(target_os = "macos")]
     let result = {
-        let prepared = (|| -> Result<()> {
-            if let Some(requested) = desktop_size {
+        let prepared = async {
+            if let Some(mut requested) = desktop_size {
+                platform::unlock(&mut stream, size, options, &mut requested, stop.as_mut()).await?;
                 if workspace.is_none() { *workspace = Some(VirtualDesktop::create(requested)?); }
                 workspace.as_mut().context("Missing virtual display owner")?.resize(requested)?;
             }
-            Ok(())
-        })();
+            Ok::<_, anyhow::Error>(())
+        }.await;
         if let Err(error) = prepared {
             if workspace.as_mut().is_some_and(|owner| !owner.is_running()) {
                 *workspace = None;

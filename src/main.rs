@@ -1788,6 +1788,14 @@ fn main() -> Result<()> {
     #[cfg(target_os = "macos")]
     if std::env::args_os().len() == 2
         && std::env::args_os().nth(1).as_deref()
+            == Some(std::ffi::OsStr::new("--internal-unlock-screen"))
+    {
+        return yiterm::screen_share::unlock::submit_once(false);
+    }
+
+    #[cfg(target_os = "macos")]
+    if std::env::args_os().len() == 2
+        && std::env::args_os().nth(1).as_deref()
             == Some(std::ffi::OsStr::new("--internal-virtual-display"))
     {
         unsafe extern "C" {

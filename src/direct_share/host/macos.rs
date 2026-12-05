@@ -89,6 +89,7 @@ async fn write_pty(fd: &AsyncFd<RawFd>, mut bytes: &[u8]) -> io::Result<()> {
 }
 
 async fn reap(mut child: Box<dyn Child + Send + Sync>) {
+    if matches!(child.try_wait(), Ok(Some(_))) { return; }
     // Leave time for InputPump to release any mouse button before forcing exit.
     if let Some(pid) = child.process_id() {
         unsafe {
@@ -108,6 +109,83 @@ async fn reap(mut child: Box<dyn Child + Send + Sync>) {
         let _ = child.kill();
         let _ = child.wait();
     }
+}
+
+// Use the existing hidden-password prompt over a PTY before touching display
+// topology. The capture child normally does this, but virtual display creation
+// must wait for unlock as well.
+pub(super) async fn unlock(
+    stream: &mut ServerStream,
+    size: PtySize,
+    options: &Options,
+    desktop_size: &mut [u16; 3],
+    mut stop: Stop<'_, impl std::future::Future<Output = ()>>,
+) -> Result<()> {
+    if !yiterm::screen_share::unlock::locked() { return Ok(()); }
+    ensure!(!options.share_read_only, "Mac is locked; unlock it locally before read-only sharing");
+    let pair = native_pty_system().openpty(size)?;
+    let fd = pair.master.as_raw_fd().context("Cannot open unlock PTY")?;
+    configure_pty(fd)?;
+    let fd = AsyncFd::new(fd)?;
+    let mut command = CommandBuilder::new(std::env::current_exe()?);
+    command.arg("--internal-unlock-screen");
+    command.env("TERM", "xterm-256color");
+    let mut child = pair.slave.spawn_command(command)?;
+    drop(pair.slave);
+    let compressed = transport::negotiated(stream);
+    let (mut reader, mut writer) = tokio::io::split(stream);
+    let (probes, mut replies) = mpsc::channel(2);
+    let result = {
+        let receive = receive_with_desktop(
+            &mut reader,
+            async |bytes: &[u8]| Ok(write_pty(&fd, bytes).await?),
+            |size| pair.master.resize(size),
+            |size| { *desktop_size = size; Ok(()) },
+            |token| { let _ = probes.try_send(token); },
+        );
+        let send = async {
+            let mut buffer = [0; 4096];
+            loop {
+                let read = tokio::select! {
+                    Some(token) = replies.recv() => {
+                        timeout(IO_TIMEOUT, async {
+                            transport::write(&mut writer, compressed, &telemetry::pong(token)).await?;
+                            writer.flush().await
+                        }).await??;
+                        continue;
+                    }
+                    read = read_pty(&fd, &mut buffer) => read,
+                };
+                let n = match read {
+                    Ok(0) => break,
+                    Err(error) if error.raw_os_error() == Some(libc::EIO) => break,
+                    result => result?,
+                };
+                timeout(IO_TIMEOUT, async {
+                    transport::write(&mut writer, compressed, &buffer[..n]).await?;
+                    writer.flush().await
+                }).await??;
+            }
+            let status = timeout(Duration::from_secs(2), async {
+                loop {
+                    if let Some(status) = child.try_wait()? { return Ok::<_, io::Error>(status); }
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            }).await??;
+            ensure!(status.success(), "Mac unlock failed; no virtual display was created");
+            Ok(())
+        };
+        tokio::select! {
+            biased;
+            _ = stop.as_mut() => Err(anyhow::anyhow!("Sharing stopped during Mac unlock")),
+            result = receive => result.and_then(|()| Err(anyhow::anyhow!("Viewer disconnected during Mac unlock"))),
+            result = send => result,
+        }
+    };
+    drop(fd);
+    drop(pair.master);
+    reap(child).await;
+    result
 }
 
 pub(super) async fn session(

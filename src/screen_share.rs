@@ -10,7 +10,7 @@ mod input;
 #[cfg(target_os = "linux")]
 pub mod linux;
 #[cfg(target_os = "macos")]
-mod unlock;
+pub mod unlock;
 #[cfg(windows)]
 pub mod windows;
 
@@ -894,7 +894,7 @@ mod macos {
                 }
                 let elapsed = started.elapsed();
                 let budget = Duration::from_secs_f64(1.0 / f64::from(o.share_fps));
-                if elapsed > budget * 2 && last_adjust.elapsed() > Duration::from_secs(2) {
+                if !tiles.is_empty() && elapsed > budget * 2 && last_adjust.elapsed() > Duration::from_secs(2) {
                     if (fixed.is_none() || requested_width > 0) && quality < 3 {
                         quality += 1;
                         previous = None;
@@ -904,7 +904,7 @@ mod macos {
                         scale_div += 1;
                     }
                     last_adjust = Instant::now();
-                } else if elapsed < budget && last_adjust.elapsed() > Duration::from_secs(15) {
+                } else if !tiles.is_empty() && elapsed < budget && last_adjust.elapsed() > Duration::from_secs(15) {
                     if scale_div > 1 {
                         scale_div -= 1;
                     } else if fps < fps_limit {
