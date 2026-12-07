@@ -1393,6 +1393,7 @@ impl TerminalApp {
             },
             address,
             virtual_display: self.share_virtual_display,
+            desktop_resolution: None,
             proxy: direct_share::ProxyOptions {
                 address: self.share_proxy.address.trim().to_owned(),
                 ..self.share_proxy.clone()

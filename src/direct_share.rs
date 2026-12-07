@@ -39,6 +39,15 @@ const RESIZE: u8 = 2;
 const PING: u8 = 3;
 const INPUT_QUEUE_FULL: &str = "YiTerm input queue full; disconnected";
 
+pub const DESKTOP_RESOLUTIONS: [Option<[u16; 3]>; 6] = [
+    None,
+    Some([1024, 768, 200]),
+    Some([1280, 720, 200]),
+    Some([1440, 900, 200]),
+    Some([1600, 900, 200]),
+    Some([1920, 1080, 200]),
+];
+
 /// Proxy passwords are kept in memory and never included in saved connections.
 #[derive(Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, clap::Args)]
 #[serde(default)]
@@ -155,6 +164,8 @@ pub struct ConnectionProfile {
     pub address: String,
     #[serde(default)]
     pub virtual_display: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub desktop_resolution: Option<[u16; 3]>,
     #[serde(default)]
     pub proxy: ProxyOptions,
 }
@@ -183,6 +194,7 @@ fn load_profiles(path: &Path) -> Result<Vec<ConnectionProfile>> {
                         name: address.clone(),
                         address,
                         virtual_display: false,
+                        desktop_resolution: None,
                         proxy: ProxyOptions::default(),
                     },
                 })
@@ -198,7 +210,11 @@ pub fn save_connection(profile: &ConnectionProfile) -> Result<()> {
     profile.proxy.validate_settings(false)?;
     update_profiles(&data_dir()?, |profiles| {
         if let Some(saved) = profiles.iter_mut().find(|saved| saved.id == profile.id) {
+            // The connection dialog may predate a toolbar selection. Keep the
+            // latest on-disk choice when saving its name or proxy settings.
+            let desktop_resolution = saved.desktop_resolution;
             *saved = profile.clone();
+            saved.desktop_resolution = desktop_resolution;
         } else {
             profiles.insert(0, profile.clone());
         }
@@ -230,6 +246,7 @@ fn remember_address(directory: &Path, address: &str, proxy: &ProxyOptions, virtu
                     name: address.to_owned(),
                     address: address.to_owned(),
                     virtual_display,
+                    desktop_resolution: None,
                     proxy: ProxyOptions {
                         address: proxy.address.trim().to_owned(),
                         ..proxy.clone()
@@ -356,7 +373,21 @@ impl Client {
         let worker_proxy = proxy.clone();
         let (input, rx) = mpsc::channel(64);
         let (size, sizes) = watch::channel(size);
-        let (desktop_size, desktop_sizes) = watch::channel(None);
+        let resolution = if virtual_display {
+            match connection_profiles() {
+                Ok(profiles) => profiles.into_iter().find(|saved| {
+                    saved.address == address && saved.virtual_display
+                        && saved.proxy.address == proxy.address.trim()
+                        && saved.proxy.username == proxy.username
+                }).and_then(|saved| saved.desktop_resolution)
+                    .filter(|resolution| DESKTOP_RESOLUTIONS.contains(&Some(*resolution))),
+                Err(error) => {
+                    tracing::warn!(%error, "Cannot restore virtual screen resolution");
+                    None
+                }
+            }
+        } else { None };
+        let (desktop_size, desktop_sizes) = watch::channel(resolution);
         let (output, reader) = mpsc::channel(16);
         let (stop, stopped) = oneshot::channel();
         let (clipboard_report, clipboard_status) = std::sync::mpsc::sync_channel(16);
@@ -412,10 +443,34 @@ impl Client {
         *self.desktop_size.borrow()
     }
 
-    pub fn set_desktop_resolution(&self, resolution: Option<[u16; 3]>) {
+    pub fn set_desktop_resolution(&self, resolution: Option<[u16; 3]>) -> Result<()> {
         if self.virtual_display {
+            ensure!(DESKTOP_RESOLUTIONS.contains(&resolution), "Unsupported virtual screen resolution");
+            let directory = data_dir()?;
+            update_profiles(&directory, |profiles| {
+                let mut found = false;
+                for profile in profiles.iter_mut().filter(|saved| {
+                    saved.address == self.address && saved.virtual_display
+                        && saved.proxy.address == self.proxy.address.trim()
+                        && saved.proxy.username == self.proxy.username
+                }) {
+                    profile.desktop_resolution = resolution;
+                    found = true;
+                }
+                if !found {
+                    profiles.insert(0, ConnectionProfile {
+                        id: uuid::Uuid::new_v4().to_string(),
+                        name: self.address.clone(),
+                        address: self.address.clone(),
+                        virtual_display: true,
+                        desktop_resolution: resolution,
+                        proxy: self.proxy.clone(),
+                    });
+                }
+            }).context("Cannot save virtual screen resolution")?;
             self.desktop_size.send_replace(resolution);
         }
+        Ok(())
     }
 
     pub fn resize(&self, size: PtySize) {

@@ -102,15 +102,7 @@ impl TerminalUi {
                     ),
             );
         if self.virtual_screen_expanded {
-            let options = [
-                None,
-                Some([1024, 768, 200]),
-                Some([1280, 720, 200]),
-                Some([1440, 900, 200]),
-                Some([1600, 900, 200]),
-                Some([1920, 1080, 200]),
-            ];
-            for (index, resolution) in options.into_iter().enumerate() {
+            for (index, resolution) in direct_share::DESKTOP_RESOLUTIONS.into_iter().enumerate() {
                 let label = resolution
                     .map(|[w, h, _]| format!("{w} × {h} · 2×"))
                     .unwrap_or_else(|| "Auto · Fit window".into());
@@ -127,7 +119,10 @@ impl TerminalUi {
                         .child(label)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if let TerminalTransport::Direct(client) = &this.session().transport {
-                                client.set_desktop_resolution(resolution);
+                                match client.set_desktop_resolution(resolution) {
+                                    Ok(()) => this.app.error = None,
+                                    Err(error) => this.app.error = Some(format!("{error:#}")),
+                                }
                             }
                             this.virtual_screen_expanded = false;
                             cx.stop_propagation();
