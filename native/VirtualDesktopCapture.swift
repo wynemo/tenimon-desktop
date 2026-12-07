@@ -45,48 +45,67 @@ final class VirtualDesktopCapture {
     @MainActor private func scheduleRefresh() {
         pending?.cancel()
         pending = Task { @MainActor in
-            do { try await Task.sleep(nanoseconds: 200_000_000) } catch { return }
-            guard !stopping, sessionLockState() == 0,
-                  let capture = activeCapture as? Capture, capture.isVirtualDisplay,
-                  let id = capture.displayID, CGDisplayVendorNumber(id) == 0x5949,
-                  let configuration = capture.configuration, let stream = capture.stream else { return }
-            releasePointer(capture)
-            do {
-                let sources = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-                guard !Task.isCancelled, !stopping else { return }
-                let source = try virtualCaptureDisplay(id, in: sources)
-                let filter = fullDisplayFilter(source)
-                let w: Double, h: Double
-                if #available(macOS 14.0, *) {
-                    w = filter.contentRect.width * Double(filter.pointPixelScale)
-                    h = filter.contentRect.height * Double(filter.pointPixelScale)
-                } else {
-                    guard let mode = CGDisplayCopyDisplayMode(id) else { return }
-                    w = Double(mode.pixelWidth); h = Double(mode.pixelHeight)
-                }
-                guard w > 0, h > 0, w <= 3840, h <= 3840 else {
-                    throw CaptureFailure(message: "Virtual display exceeds the capture memory budget")
-                }
-                guard !Task.isCancelled, !stopping, !capture.sessionPaused,
-                      capture.stream === stream else { return }
-                // Refresh the complete desktop compositor even for an unchanged
-                // output size. Dock and menu surfaces can change independently
-                // of the dimensions; skipping this leaves an old display filter.
-                try await stream.updateContentFilter(filter)
-                guard !Task.isCancelled, !stopping, !capture.sessionPaused,
-                      capture.stream === stream else { return }
-                if configuration.width != Int(w) || configuration.height != Int(h) {
-                    configuration.width = Int(w); configuration.height = Int(h)
-                    try await stream.updateConfiguration(configuration)
-                }
-                capture.sourceAspect = w / h
-                let message = "YiTerm: refreshed full desktop capture display=\(id) pixels=\(Int(w))x\(Int(h))\n"
-                FileHandle.standardError.write(Data(message.utf8))
-            } catch {
-                if !Task.isCancelled {
-                    reportFailure("Could not update iPad virtual display capture: \(error.localizedDescription)")
-                }
+            // A layout change settles asynchronously, and unlock recovery can
+            // replace the stream mid-refresh. Retry a few times instead of
+            // silently leaving the filter pointing at the pre-layout desktop.
+            for attempt in 0..<10 {
+                do { try await Task.sleep(nanoseconds: 200_000_000) } catch { return }
+                guard !stopping, sessionLockState() == 0 else { return }
+                if await refresh() { return }
+                if attempt == 9 { return }
+                lastRequest = ""
             }
+        }
+    }
+
+    // Returns whether the stream now watches the settled desktop. A replaced
+    // stream or a not-yet-settled layout means "retry", not "give up".
+    @MainActor private func refresh() async -> Bool {
+        guard !stopping, sessionLockState() == 0,
+              let capture = activeCapture as? Capture, capture.isVirtualDisplay,
+              let id = capture.displayID, CGDisplayVendorNumber(id) == 0x5949,
+              let configuration = capture.configuration, let stream = capture.stream else { return true }
+        releasePointer(capture)
+        do {
+            // Enumerate every window, not just on-screen ones: during a mirror
+            // layout change the Dock desktop layer can be transiently absent
+            // from the on-screen list, and the rebuilt filter then omits it.
+            let sources = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+            guard !Task.isCancelled, !stopping else { return true }
+            let source = try virtualCaptureDisplay(id, in: sources)
+            let filter = fullDisplayFilter(source)
+            let w: Double, h: Double
+            if #available(macOS 14.0, *) {
+                w = filter.contentRect.width * Double(filter.pointPixelScale)
+                h = filter.contentRect.height * Double(filter.pointPixelScale)
+            } else {
+                guard let mode = CGDisplayCopyDisplayMode(id) else { return false }
+                w = Double(mode.pixelWidth); h = Double(mode.pixelHeight)
+            }
+            guard w > 0, h > 0, w <= 3840, h <= 3840 else {
+                throw CaptureFailure(message: "Virtual display exceeds the capture memory budget")
+            }
+            guard !Task.isCancelled, !stopping, !capture.sessionPaused,
+                  capture.stream === stream else { return false }
+            // Refresh the complete desktop compositor even for an unchanged
+            // output size. Dock and menu surfaces can change independently
+            // of the dimensions; skipping this leaves an old display filter.
+            try await stream.updateContentFilter(filter)
+            guard !Task.isCancelled, !stopping, !capture.sessionPaused,
+                  capture.stream === stream else { return false }
+            if configuration.width != Int(w) || configuration.height != Int(h) {
+                configuration.width = Int(w); configuration.height = Int(h)
+                try await stream.updateConfiguration(configuration)
+            }
+            capture.sourceAspect = w / h
+            let message = "YiTerm: refreshed full desktop capture display=\(id) pixels=\(Int(w))x\(Int(h))\n"
+            FileHandle.standardError.write(Data(message.utf8))
+            return true
+        } catch {
+            if !Task.isCancelled {
+                reportFailure("Could not update iPad virtual display capture: \(error.localizedDescription)")
+            }
+            return true
         }
     }
 
