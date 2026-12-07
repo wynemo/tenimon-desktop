@@ -32,6 +32,17 @@ final class VirtualDesktopCapture {
         let key = "\(width)x\(height)@\(scale)"
         guard key != lastRequest else { return }
         lastRequest = key
+        scheduleRefresh()
+    }
+
+    @MainActor func displayConfigurationChanged() {
+        // ScreenCaptureKit display/filter snapshots can outlive a layout change
+        // even when the resulting stream dimensions are unchanged.
+        lastRequest = ""
+        scheduleRefresh()
+    }
+
+    @MainActor private func scheduleRefresh() {
         pending?.cancel()
         pending = Task { @MainActor in
             do { try await Task.sleep(nanoseconds: 200_000_000) } catch { return }
@@ -41,10 +52,10 @@ final class VirtualDesktopCapture {
                   let configuration = capture.configuration, let stream = capture.stream else { return }
             releasePointer(capture)
             do {
-                let sources = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+                let sources = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
                 guard !Task.isCancelled, !stopping else { return }
                 let source = try virtualCaptureDisplay(id, in: sources)
-                let filter = SCContentFilter(display: source, excludingWindows: [])
+                let filter = fullDisplayFilter(source)
                 let w: Double, h: Double
                 if #available(macOS 14.0, *) {
                     w = filter.contentRect.width * Double(filter.pointPixelScale)
@@ -56,13 +67,21 @@ final class VirtualDesktopCapture {
                 guard w > 0, h > 0, w <= 3840, h <= 3840 else {
                     throw CaptureFailure(message: "Virtual display exceeds the capture memory budget")
                 }
-                // Keep the virtual display's own Retina dimensions. Viewport
-                // changes must not restart an unchanged capture.
-                if configuration.width == Int(w), configuration.height == Int(h) { return }
-                configuration.width = Int(w); configuration.height = Int(h)
+                guard !Task.isCancelled, !stopping, !capture.sessionPaused,
+                      capture.stream === stream else { return }
+                // Refresh the complete desktop compositor even for an unchanged
+                // output size. Dock and menu surfaces can change independently
+                // of the dimensions; skipping this leaves an old display filter.
                 try await stream.updateContentFilter(filter)
-                try await stream.updateConfiguration(configuration)
+                guard !Task.isCancelled, !stopping, !capture.sessionPaused,
+                      capture.stream === stream else { return }
+                if configuration.width != Int(w) || configuration.height != Int(h) {
+                    configuration.width = Int(w); configuration.height = Int(h)
+                    try await stream.updateConfiguration(configuration)
+                }
                 capture.sourceAspect = w / h
+                let message = "YiTerm: refreshed full desktop capture display=\(id) pixels=\(Int(w))x\(Int(h))\n"
+                FileHandle.standardError.write(Data(message.utf8))
             } catch {
                 if !Task.isCancelled {
                     reportFailure("Could not update iPad virtual display capture: \(error.localizedDescription)")

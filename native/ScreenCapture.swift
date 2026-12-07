@@ -19,6 +19,15 @@ func reportFailure(_ message: String) {
     message.withCString { frameCallback?(nil, 0, 0, 0, $0, callbackContext) }
     stopCapture()
 }
+// Full-display capture includes system desktop surfaces such as Dock. Keep
+// this filter identical for initial capture, resizing, and unlock recovery.
+@available(macOS 13.0, *)
+func fullDisplayFilter(_ display: SCDisplay) -> SCContentFilter {
+    let filter = SCContentFilter(display: display, excludingApplications: [], exceptingWindows: [])
+    if #available(macOS 14.2, *) { filter.includeMenuBar = true }
+    return filter
+}
+
 @available(macOS 13.0, *)
 final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
     let queue = DispatchQueue(label: "yiterm.capture")
@@ -35,6 +44,10 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
     var controlEnabled = false
     var displayActivity: ScreenSharingActivity?
     var sourceAspect = 1.0
+    var screenParametersObserver: NSObjectProtocol?
+    deinit {
+        if let observer = screenParametersObserver { NotificationCenter.default.removeObserver(observer) }
+    }
     var heldButtons = Set<Int32>()
     var lastPointer = CGPoint.zero
     var lastClick: (Int32, CGPoint, TimeInterval, Int64)?
@@ -73,13 +86,13 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
     do {
         // Let ScreenCaptureKit make the actual access decision. Preflight alone
         // can disagree with the current launch context and is not a capture call.
-        var content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+        var content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         let virtualID = value("--virtual-display-id").flatMap(UInt32.init)
         if let virtualID {
             for _ in 0..<20 where !content.displays.contains(where: { $0.displayID == virtualID }) {
                 try await Task.sleep(nanoseconds: 100_000_000)
                 guard !Task.isCancelled else { return }
-                content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+                content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
             }
             guard value("--display").flatMap(UInt32.init) == virtualID,
                   value("--window") == nil else {
@@ -121,7 +134,7 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
             let id = value("--display").flatMap(UInt32.init)
             let captureID = id.map { virtualID != nil ? $0 : captureSourceID($0) }
             guard let display = content.displays.first(where: { captureID == nil || $0.displayID == captureID }) else { throw CaptureFailure(message: "No available display / active desktop session") }
-            filter = SCContentFilter(display: display, excludingWindows: [])
+            filter = fullDisplayFilter(display)
             selectedDisplay = id ?? display.displayID
             width = CGDisplayPixelsWide(display.displayID); height = CGDisplayPixelsHigh(display.displayID)
         }
@@ -162,6 +175,17 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
         if Task.isCancelled { try? await stream.stopCapture(); return }
         // Keep delegate and stream alive while AppKit's main run loop services ScreenCaptureKit.
         activeCapture = capture
+        if capture.isVirtualDisplay {
+            capture.screenParametersObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+            ) { [weak capture] _ in
+                guard let capture, !stopping, !capture.sessionPaused else { return }
+                capture.virtualDesktopCapture.displayConfigurationChanged()
+            }
+            // Reconcile the first filter with the layout after virtual-display
+            // registration, including changes that happened during startCapture.
+            capture.virtualDesktopCapture.displayConfigurationChanged()
+        }
         monitorTask = Task { @MainActor in
             while !Task.isCancelled && !stopping {
                 try? await Task.sleep(nanoseconds: 500_000_000)
@@ -177,7 +201,7 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
                     capture.stream = nil
                 } else if sessionLockState() == 0 && capture.sessionPaused {
                     do {
-                        let sources = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+                        let sources = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
                         guard !Task.isCancelled && !stopping else { break }
                         let filter: SCContentFilter
                         if let id = capture.displayID {
@@ -190,7 +214,7 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
                                 }
                                 source = display
                             }
-                            filter = SCContentFilter(display: source, excludingWindows: [])
+                            filter = fullDisplayFilter(source)
                         } else if let id = capture.windowID, let source = sources.windows.first(where: { $0.windowID == id }) {
                             filter = SCContentFilter(desktopIndependentWindow: source)
                         } else { throw CaptureFailure(message: "Original capture source no longer exists after unlock; restart and select it again") }
@@ -261,6 +285,10 @@ public func stopCapture() {
             await captureTask?.value
             captureTask = nil
             if #available(macOS 13.0, *), let capture = activeCapture as? Capture {
+                if let observer = capture.screenParametersObserver {
+                    NotificationCenter.default.removeObserver(observer)
+                    capture.screenParametersObserver = nil
+                }
                 releasePointer(capture)
                 capture.displayActivity = nil
                 try? await capture.stream?.stopCapture()
