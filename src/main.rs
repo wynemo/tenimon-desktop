@@ -1791,7 +1791,14 @@ fn main() -> Result<()> {
         && std::env::args_os().nth(1).as_deref()
             == Some(std::ffi::OsStr::new("--internal-unlock-screen"))
     {
-        return yiterm::screen_share::unlock::submit_once(false);
+        let result = yiterm::screen_share::unlock::submit_once(false);
+        if let Err(error) = &result {
+            if let Some(failure) = error.downcast_ref::<yiterm::screen_share::unlock::PreparationFailure>() {
+                eprintln!("Error: {error:#}");
+                std::process::exit(failure.exit_code());
+            }
+        }
+        return result;
     }
 
     #[cfg(target_os = "macos")]

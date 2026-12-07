@@ -62,7 +62,7 @@ private func walkUnlock(_ element: AXUIElement, _ parent: Int?, _ depth: Int,
         for child in children { try walkUnlock(child, index, depth+1, deadline, &nodes) }
     }
 }
-private func unlockTarget() throws -> UnlockTarget {
+private func loginWindows() throws -> (pid_t, [AXUIElement]) {
     guard sessionLockState() == 1, AXIsProcessTrusted() else { throw UnlockUnavailable() }
     let apps = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.loginwindow")
     guard apps.count == 1, let app = apps.first,
@@ -71,6 +71,10 @@ private func unlockTarget() throws -> UnlockTarget {
     let root = AXUIElementCreateApplication(app.processIdentifier)
     AXUIElementSetMessagingTimeout(root, 0.1)
     guard let windows = ax(root, "AXWindows") as? [AXUIElement], !windows.isEmpty, windows.count <= 16 else { throw UnlockUnavailable() }
+    return (app.processIdentifier, windows)
+}
+private func unlockTarget() throws -> UnlockTarget {
+    let (pid, windows) = try loginWindows()
     let names = [NSUserName(), NSFullUserName()]
     let deadline = ProcessInfo.processInfo.systemUptime + 2
     var targets = [UnlockTarget]()
@@ -85,7 +89,7 @@ private func unlockTarget() throws -> UnlockTarget {
                   names.contains(name) else { throw UnlockUnavailable() }
         }
         if fields.isEmpty {
-            if !labels.isEmpty { targets.append(UnlockTarget(pid: app.processIdentifier, window: window, field: nil, button: nil)) }
+            if !labels.isEmpty { targets.append(UnlockTarget(pid: pid, window: window, field: nil, button: nil)) }
             continue
         }
         guard fields.count == 1, let field = fields.first,
@@ -101,7 +105,7 @@ private func unlockTarget() throws -> UnlockTarget {
             guard candidate.role == "AXButton", candidate.parent == field.parent else { throw UnlockUnavailable() }
             if (ax(candidate.element, "AXEnabled") as? Bool) == true { button = candidate.element }
         }
-        targets.append(UnlockTarget(pid: app.processIdentifier, window: window, field: field.element, button: button))
+        targets.append(UnlockTarget(pid: pid, window: window, field: field.element, button: button))
     }
     let withField = targets.filter { $0.field != nil }
     if withField.count == 1 { return withField[0] }
@@ -112,19 +116,53 @@ private func sameUnlockTarget(_ a: UnlockTarget, _ b: UnlockTarget) -> Bool {
     guard a.pid == b.pid, CFEqual(a.window,b.window), let af = a.field, let bf = b.field else { return false }
     return CFEqual(af,bf)
 }
+// Covered lock screens can expose one empty login window per display, without
+// a user label. This permits only a non-secret reveal key. Password collection
+// still requires unlockTarget to recognize and validate the secure field.
+private func coveredLoginWindows() throws -> (pid_t, [AXUIElement]) {
+    let (pid, windows) = try loginWindows()
+    for window in windows {
+        guard ax(window, "AXIdentifier") as? String == "login",
+              ax(window, "AXRole") as? String == "AXWindow",
+              let children = ax(window, "AXChildren") as? [AXUIElement],
+              children.isEmpty else { throw UnlockUnavailable() }
+    }
+    return (pid, windows)
+}
 private func revealUnlockTarget() throws -> UnlockTarget {
     var assertion: IOPMAssertionID = 0
-    guard IOPMAssertionDeclareUserActivity("YiTerm manual unlock" as CFString, kIOPMUserActiveLocal, &assertion) == kIOReturnSuccess else { throw UnlockUnavailable() }
+    guard IOPMAssertionDeclareUserActivity("YiTerm manual unlock" as CFString, kIOPMUserActiveRemote, &assertion) == kIOReturnSuccess else { throw UnlockUnavailable() }
     defer { IOPMAssertionRelease(assertion) }
-    let deadline = ProcessInfo.processInfo.systemUptime + 3
+    // Declaring user activity does not dismiss the screen saver. The first key
+    // starts its asynchronous exit, which can hide a field revealed by that same
+    // key. Wake with a non-text, non-submit key, then inspect the settled UI before
+    // deciding whether a single Return is needed to reveal the secure field.
+    let deadline = ProcessInfo.processInfo.systemUptime + 5
+    var wakeKeyAt: TimeInterval?
     var revealed = false
     while ProcessInfo.processInfo.systemUptime < deadline {
+        if let wakeKeyAt, ProcessInfo.processInfo.systemUptime - wakeKeyAt < 0.75 {
+            waitForUnlockUI(0.1)
+            continue
+        }
         if let target = try? unlockTarget() {
             if target.field != nil { return target }
             if !revealed {
                 let next = try unlockTarget()
                 guard target.pid == next.pid, CFEqual(target.window, next.window), sessionLockState() == 1 else { throw UnlockUnavailable() }
                 postKey(36, []) // Reveal only; no secret is emitted as a key event.
+                revealed = true
+            }
+        } else if !revealed, let covered = try? coveredLoginWindows() {
+            let next = try coveredLoginWindows()
+            guard covered.0 == next.0, covered.1.count == next.1.count,
+                  zip(covered.1, next.1).allSatisfy({ CFEqual($0.0, $0.1) }),
+                  sessionLockState() == 1, AXIsProcessTrusted() else { throw UnlockUnavailable() }
+            if wakeKeyAt == nil {
+                postKey(126, []) // Up: wake only, without typing or submitting.
+                wakeKeyAt = ProcessInfo.processInfo.systemUptime
+            } else {
+                postKey(36, []) // Reveal only after the wake transition settles.
                 revealed = true
             }
         }
@@ -135,8 +173,12 @@ private func revealUnlockTarget() throws -> UnlockTarget {
 @_cdecl("yiterm_capture_unlock_ready")
 public func captureUnlockReady() -> Int32 {
     let body = { () -> Int32 in
-        if sessionLockState() == 0 { return 0 }
-        return (try? revealUnlockTarget()) == nil ? -1 : 1
+        let state = sessionLockState()
+        if state == 0 { return 0 }
+        if state != 1 { return -3 }
+        if !AXIsProcessTrusted() { return -4 }
+        if (try? revealUnlockTarget()) != nil { return 1 }
+        return sessionLockState() == 0 ? 0 : -5
     }
     return Thread.isMainThread ? body() : DispatchQueue.main.sync(execute: body)
 }
@@ -160,7 +202,7 @@ public func captureUnlock(_ bytes: UnsafePointer<UInt8>, _ length: Int, _ cancel
             // confirmation, rather than releasing the assertion after reveal.
             var assertion: IOPMAssertionID = 0
             guard IOPMAssertionDeclareUserActivity("YiTerm manual unlock" as CFString,
-                kIOPMUserActiveLocal, &assertion) == kIOReturnSuccess else { return -1 }
+                kIOPMUserActiveRemote, &assertion) == kIOReturnSuccess else { return -1 }
             defer { IOPMAssertionRelease(assertion) }
             let original = try revealUnlockTarget()
             try active()
@@ -170,10 +212,12 @@ public func captureUnlock(_ bytes: UnsafePointer<UInt8>, _ length: Int, _ cancel
                 if sessionLockState() == 1, signedLoginwindow(current.pid),
                    ax(field,"AXIdentifier") as? String == "UserPasswordTextField",
                    ax(field,"AXSubrole") as? String == "AXSecureTextField" {
+                    AXUIElementSetMessagingTimeout(field, 2)
                     AXUIElementSetAttributeValue(field,"AXValue" as CFString,"" as CFString)
                 }
             }
             try active()
+            AXUIElementSetMessagingTimeout(field, 2)
             guard AXUIElementSetAttributeValue(field, "AXFocused" as CFString, kCFBooleanTrue) == .success else { return -1 }
             guard AXUIElementSetAttributeValue(field,"AXValue" as CFString,password as CFString) == .success else { return -1 }
             let deadline = ProcessInfo.processInfo.systemUptime + 2
@@ -189,6 +233,7 @@ public func captureUnlock(_ bytes: UnsafePointer<UInt8>, _ length: Int, _ cancel
             let final = try unlockTarget()
             guard sameUnlockTarget(original,final), let finalButton = final.button, CFEqual(button,finalButton) else { return -1 }
             try active()
+            AXUIElementSetMessagingTimeout(finalButton, 2)
             let status = AXUIElementPerformAction(finalButton,"AXPress" as CFString)
             guard status == .success || status == .cannotComplete else { return -1 }
             let completionDeadline = ProcessInfo.processInfo.systemUptime + 30

@@ -72,6 +72,27 @@ impl Drop for Prompt {
         let _ = std::io::stderr().write_all(b"\r\n");
     }
 }
+// Fixed process exit codes carry preparation errors back to the sharing host.
+// Never copy PTY output into its log: that channel also handles password input.
+#[derive(Debug)]
+pub struct PreparationFailure(u32);
+impl PreparationFailure {
+    pub fn from_exit_code(code: u32) -> Option<Self> {
+        matches!(code, 20..=22).then_some(Self(code))
+    }
+    pub fn exit_code(&self) -> i32 { self.0 as i32 }
+}
+impl std::fmt::Display for PreparationFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self.0 {
+            20 => "Cannot unlock this session: run YiTerm as the current logged-in console user, without sudo. No password collected",
+            21 => "Cannot unlock this session: Accessibility permission is missing for YiTerm or its launching terminal/SSH service. No password collected",
+            _ => "Cannot unlock this session: could not recognize the Apple loginwindow secure password field after waking and revealing the lock screen. No password collected",
+        })
+    }
+}
+impl std::error::Error for PreparationFailure {}
+
 pub fn submit_once(read_only: bool) -> Result<()> {
     if !locked() {
         return Ok(());
@@ -80,10 +101,14 @@ pub fn submit_once(read_only: bool) -> Result<()> {
         !read_only,
         "Mac is locked; read-only sharing does not collect an unlock password"
     );
-    ensure!(
-        unsafe { yiterm_capture_unlock_ready() } >= 0,
-        "Cannot unlock this session: requires the current logged-in console user, Accessibility permission and a recognized Apple loginwindow password field. No password collected"
-    );
+    let readiness = unsafe { yiterm_capture_unlock_ready() };
+    if readiness < 0 {
+        return Err(PreparationFailure(match readiness {
+            -3 => 20,
+            -4 => 21,
+            _ => 22,
+        }).into());
+    }
     if !locked() {
         return Ok(());
     }

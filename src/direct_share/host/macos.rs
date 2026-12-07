@@ -172,7 +172,12 @@ pub(super) async fn unlock(
                     tokio::time::sleep(Duration::from_millis(20)).await;
                 }
             }).await??;
-            ensure!(status.success(), "Mac unlock failed; no virtual display was created");
+            if !status.success() {
+                if let Some(failure) = yiterm::screen_share::unlock::PreparationFailure::from_exit_code(status.exit_code()) {
+                    anyhow::bail!("Mac unlock failed; no virtual display was created: {failure}");
+                }
+                anyhow::bail!("Mac unlock failed; no virtual display was created (unlock process exit code {})", status.exit_code());
+            }
             Ok(())
         };
         tokio::select! {
