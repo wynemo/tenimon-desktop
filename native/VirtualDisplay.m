@@ -35,7 +35,7 @@
 @property(nonatomic) CGError lastError;
 @property(nonatomic) CFAbsoluteTime lastModeAttempt;
 @property(nonatomic) BOOL choseNearest;
-@property(nonatomic) BOOL modeCommitted;
+@property(nonatomic) BOOL mirrorConfigurationPending;
 @property(nonatomic) uint32_t selectedWidth;
 @property(nonatomic) uint32_t selectedHeight;
 @property(nonatomic, copy) NSString *stage;
@@ -100,7 +100,8 @@ static void fail(NSString *stage) {
             stage.UTF8String, (int)owner.lastError, owner.identifier);
     owner.busy = NO;
     if (owner.initial) releaseDisplay();
-    emit(@{@"error": stage, @"code": @((int)owner.lastError)});
+    if (owner.lastError == kCGErrorSuccess) emit(@{@"error": stage});
+    else emit(@{@"error": stage, @"code": @((int)owner.lastError)});
 }
 
 static BOOL registered(CGDirectDisplayID display) {
@@ -132,8 +133,7 @@ static BOOL applySize(void) {
 }
 
 // applySettings publishes modes; it does not guarantee WindowServer switches
-// away from the default 800x600 mode or refresh the mirrored desktop layout.
-// Commit the owned mode and mirror relationship together for every size request.
+// away from the default 800x600 mode. Activate a mode on this virtual ID only.
 static BOOL selectMode(CGDirectDisplayID display, BOOL nearest) {
     if (display != [owner.display displayID]) return NO;
     CFArrayRef modes = CGDisplayCopyAllDisplayModes(display,
@@ -156,35 +156,14 @@ static BOOL selectMode(CGDirectDisplayID display, BOOL nearest) {
     if (selected) {
         owner.selectedWidth = (uint32_t)CGDisplayModeGetWidth(selected);
         owner.selectedHeight = (uint32_t)CGDisplayModeGetHeight(selected);
-        // A matching mode ID does not establish that desktop surfaces have
-        // adopted the new geometry. Always commit the WindowServer layout
-        // transaction after publishing a new set of modes.
-        CGDisplayConfigRef configuration = NULL;
-        owner.stage = @"begin virtual display mode transaction";
-        owner.lastError = CGBeginDisplayConfiguration(&configuration);
-        if (owner.lastError == kCGErrorSuccess) {
-            owner.stage = @"configure owned virtual display mode";
-            owner.lastError = CGConfigureDisplayWithDisplayMode(configuration, display, selected, NULL);
-            if (owner.lastError == kCGErrorSuccess && !owner.headless) {
-                if (!owner.originalMain || !registered(owner.originalMain)) {
-                    owner.lastError = kCGErrorInvalidOperation;
-                } else {
-                    owner.stage = @"configure virtual mirror source mode";
-                    owner.lastError = CGConfigureDisplayMirrorOfDisplay(configuration, display, kCGNullDirectDisplay);
-                    if (owner.lastError == kCGErrorSuccess)
-                        owner.lastError = CGConfigureDisplayMirrorOfDisplay(configuration, owner.originalMain, display);
-                    if (owner.lastError == kCGErrorSuccess)
-                        owner.lastError = CGConfigureDisplayOrigin(configuration, display, 0, 0);
-                }
-            }
-            if (owner.lastError == kCGErrorSuccess) {
-                owner.stage = @"commit virtual display mode and layout";
-                owner.lastError = CGCompleteDisplayConfiguration(configuration, kCGConfigureForSession);
-            } else {
-                CGCancelDisplayConfiguration(configuration);
-            }
+        CGDisplayModeRef current = CGDisplayCopyDisplayMode(display);
+        BOOL same = current && CGDisplayModeGetIODisplayModeID(current) == CGDisplayModeGetIODisplayModeID(selected);
+        if (current) CGDisplayModeRelease(current);
+        if (same) success = YES;
+        else {
+            owner.stage = @"CGDisplaySetDisplayMode(virtual only)";
+            owner.lastError = CGDisplaySetDisplayMode(display, selected, NULL);
             success = owner.lastError == kCGErrorSuccess;
-            if (success) owner.modeCommitted = YES;
         }
     }
     CFRelease(modes);
@@ -294,7 +273,19 @@ static BOOL arrange(CGDirectDisplayID display) {
         return NO;
     }
     if (CGDisplayMirrorsDisplay(owner.originalMain) == display &&
-        CGDisplayMirrorsDisplay(display) == kCGNullDirectDisplay && CGDisplayIsActive(display)) return YES;
+        CGDisplayMirrorsDisplay(display) == kCGNullDirectDisplay && CGDisplayIsActive(display)) {
+        owner.mirrorConfigurationPending = NO;
+        return YES;
+    }
+    // A successful commit is asynchronous. Recommitting every 50 ms can keep
+    // restarting that transition; submit once, then observe until the deadline.
+    if (owner.mirrorConfigurationPending) {
+        owner.stage = [NSString stringWithFormat:
+            @"timed out waiting for virtual mirror layout (virtual=%u active=%d source=%u, original=%u source=%u)",
+            display, (int)CGDisplayIsActive(display), CGDisplayMirrorsDisplay(display),
+            owner.originalMain, CGDisplayMirrorsDisplay(owner.originalMain)];
+        return NO;
+    }
     CGDisplayConfigRef configuration = NULL;
     owner.stage = @"begin virtual display mirroring";
     owner.lastError = CGBeginDisplayConfiguration(&configuration);
@@ -320,6 +311,7 @@ static BOOL arrange(CGDirectDisplayID display) {
     if (owner.lastError != kCGErrorSuccess) { CGCancelDisplayConfiguration(configuration); return NO; }
     owner.stage = @"commit virtual display mirror source";
     owner.lastError = CGCompleteDisplayConfiguration(configuration, kCGConfigureForSession);
+    owner.mirrorConfigurationPending = owner.lastError == kCGErrorSuccess;
     return NO; // Confirm the WindowServer relationship on the next poll.
 }
 
@@ -339,24 +331,17 @@ static void pollDisplay(void) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ pollDisplay(); });
             return;
         }
-        if (!owner.choseNearest && hasGeometry && (!owner.modeCommitted || !correctMode)
-            && CFAbsoluteTimeGetCurrent() < owner.deadline
-            && CFAbsoluteTimeGetCurrent() - owner.lastModeAttempt >= 0.25) {
-            owner.lastModeAttempt = CFAbsoluteTimeGetCurrent();
-            if (selectMode(display, NO)) {
-                // Confirm the resulting geometry and mirror group on a later
-                // main-queue turn before reporting the resize as complete.
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ pollDisplay(); });
-                return;
-            }
-        }
-        if (hasGeometry && correctMode && owner.modeCommitted && arrange(display)) { complete(display, NO); return; }
+        if (hasGeometry && correctMode && arrange(display)) { complete(display, NO); return; }
         if (owner.choseNearest && hasGeometry && fabs(bounds.size.width - owner.selectedWidth) < 1
             && fabs(bounds.size.height - owner.selectedHeight) < 1 && arrange(display)) {
             complete(display, YES); return;
         }
+        if (!owner.choseNearest && hasGeometry && !correctMode && CFAbsoluteTimeGetCurrent() - owner.lastModeAttempt >= 0.25) {
+            owner.lastModeAttempt = CFAbsoluteTimeGetCurrent();
+            selectMode(display, NO);
+        }
         if (CFAbsoluteTimeGetCurrent() >= owner.deadline) {
-            if (!owner.choseNearest && hasGeometry && (!correctMode || !owner.modeCommitted) && selectMode(display, YES)) {
+            if (!owner.choseNearest && hasGeometry && !correctMode && selectMode(display, YES)) {
                 owner.choseNearest = YES;
                 owner.deadline = CFAbsoluteTimeGetCurrent() + 1.0;
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ pollDisplay(); });
@@ -364,7 +349,7 @@ static void pollDisplay(void) {
             }
             // A mode switch can fail while this owned display still has a
             // usable desktop. Keep that mode instead of destroying the session.
-            if (hasGeometry && owner.modeCommitted && display == [owner.display displayID] &&
+            if (hasGeometry && display == [owner.display displayID] &&
                 bounds.size.width >= 640 && bounds.size.height >= 480 &&
                 bounds.size.width <= 1920 && bounds.size.height <= 1920 && arrange(display)) {
                 complete(display, YES); return;
@@ -375,7 +360,7 @@ static void pollDisplay(void) {
                 // unable to register the requested HiDPI mode.
                 owner.fallback = YES;
                 owner.choseNearest = NO;
-                owner.modeCommitted = NO;
+                owner.mirrorConfigurationPending = NO;
                 owner.lastModeAttempt = 0;
                 owner.density = 1;
                 releaseDisplay();
@@ -461,7 +446,7 @@ static void request(NSDictionary *command) {
             fprintf(stderr, "YiTerm: viewer %ux%u uses minimum virtual desktop %ux%u\n", w, h, owner.width, owner.height);
         owner.lastModeAttempt = 0;
         owner.choseNearest = NO;
-        owner.modeCommitted = NO;
+        owner.mirrorConfigurationPending = NO;
         // Keep an initial 1x fallback for this screen; do not repeatedly retry
         // unsupported HiDPI on every viewport update.
         if (owner.initial ? !createDisplay() : !applySize()) { fail(@"applySettings failed"); return; }

@@ -337,14 +337,29 @@ async fn serve(
         header.extend_from_slice(&token);
         timeout(IO_TIMEOUT, stream.write_all(&header)).await??;
     }
+    let (clipboard_ready, clipboard_attached) = oneshot::channel();
     let attachment = async {
-        if enabled { clipboard::accept(listener, acceptor, token).await }
+        if enabled { clipboard::accept(listener, acceptor, token, clipboard_ready).await }
         else { std::future::pending::<Result<()>>().await }
     };
     #[cfg(target_os = "macos")]
     let compressed = transport::negotiated(&stream);
     #[cfg(target_os = "macos")]
     let session = async {
+        // The virtual display helper waits synchronously for WindowServer.
+        // Accept the advertised clipboard socket first, while this runtime can
+        // service it; otherwise a failed display setup leaves that socket in
+        // the main accept queue, where it looks like a screen protocol mismatch.
+        if enabled {
+            tokio::select! {
+                _ = stop.as_mut() => return Ok(()),
+                result = timeout(IO_TIMEOUT, clipboard_attached) => {
+                    if !matches!(result, Ok(Ok(()))) {
+                        tracing::warn!("Clipboard did not attach before display preparation");
+                    }
+                }
+            }
+        }
         let prepared = async {
             if let Some(mut requested) = desktop_size {
                 platform::unlock(&mut stream, size, options, &mut requested, stop.as_mut()).await?;
@@ -369,7 +384,7 @@ async fn serve(
     let result = tokio::select! { result = session => result, result = attachment => result };
     #[cfg(not(target_os = "macos"))]
     let result = {
-        let _ = (workspace, desktop_size);
+        let _ = (workspace, desktop_size, clipboard_attached);
         tokio::select! { result = platform::session(stream, size, options, stop) => result, result = attachment => result }
     };
     eprintln!("YiTerm viewer disconnected.");

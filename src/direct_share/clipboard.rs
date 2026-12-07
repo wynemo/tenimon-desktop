@@ -175,7 +175,9 @@ pub(super) async fn accept(
     listener: &TcpListener,
     acceptor: &tokio_rustls::TlsAcceptor,
     token: [u8; 32],
+    ready: oneshot::Sender<()>,
 ) -> Result<()> {
+    let mut ready = Some(ready);
     let mut running = None;
     loop {
         let (socket, _) = listener.accept().await?;
@@ -202,6 +204,7 @@ pub(super) async fn accept(
             Ok(Ok(stream)) => {
                 let (status, _) = std::sync::mpsc::sync_channel(16);
                 running = Some(Running::start(stream, true, status));
+                if let Some(ready) = ready.take() { let _ = ready.send(()); }
             }
             Ok(Err(error)) => tracing::debug!(%error, "Clipboard attachment rejected"),
             Err(_) => tracing::debug!("Clipboard attachment timed out"),
