@@ -336,6 +336,7 @@ pub struct Client {
     pub virtual_display: bool,
     input: mpsc::Sender<Zeroizing<Vec<u8>>>,
     size: watch::Sender<PtySize>,
+    desktop_size: watch::Sender<Option<[u16; 3]>>,
     stop: Option<oneshot::Sender<StopReason>>,
     clipboard_status: std::sync::mpsc::Receiver<String>,
 }
@@ -355,6 +356,7 @@ impl Client {
         let worker_proxy = proxy.clone();
         let (input, rx) = mpsc::channel(64);
         let (size, sizes) = watch::channel(size);
+        let (desktop_size, desktop_sizes) = watch::channel(None);
         let (output, reader) = mpsc::channel(16);
         let (stop, stopped) = oneshot::channel();
         let (clipboard_report, clipboard_status) = std::sync::mpsc::sync_channel(16);
@@ -370,7 +372,7 @@ impl Client {
                         Ok(StopReason::InputQueueFull) => Err(anyhow::anyhow!(INPUT_QUEUE_FULL)),
                         _ => return,
                     },
-                    result = connect(&address, &worker_proxy, rx, sizes, &output, virtual_display, clipboard_report) => result,
+                    result = connect(&address, &worker_proxy, rx, sizes, desktop_sizes, &output, virtual_display, clipboard_report) => result,
                 };
                 let message = match result {
                     Ok(()) => "YiTerm sharing ended".to_owned(),
@@ -391,6 +393,7 @@ impl Client {
                 virtual_display,
                 input,
                 size,
+                desktop_size,
                 stop: Some(stop),
                 clipboard_status,
             },
@@ -404,6 +407,16 @@ impl Client {
 
     pub fn paste(&mut self) -> io::Result<()> { self.write_all(clipboard::PASTE) }
     pub fn copy(&mut self) -> io::Result<()> { self.write_all(clipboard::COPY) }
+
+    pub fn desktop_resolution(&self) -> Option<[u16; 3]> {
+        *self.desktop_size.borrow()
+    }
+
+    pub fn set_desktop_resolution(&self, resolution: Option<[u16; 3]>) {
+        if self.virtual_display {
+            self.desktop_size.send_replace(resolution);
+        }
+    }
 
     pub fn resize(&self, size: PtySize) {
         self.size.send_replace(size);
@@ -461,6 +474,7 @@ async fn connect(
     proxy: &ProxyOptions,
     mut input: mpsc::Receiver<Zeroizing<Vec<u8>>>,
     mut sizes: watch::Receiver<PtySize>,
+    mut desktop_sizes: watch::Receiver<Option<[u16; 3]>>,
     output: &mpsc::Sender<Vec<u8>>,
     virtual_display: bool,
     status: clipboard::Status,
@@ -545,6 +559,7 @@ async fn connect(
             {
                 bytes.copy_from_slice(&field.to_be_bytes());
             }
+            let resolution = *desktop_sizes.borrow_and_update();
             timeout(IO_TIMEOUT, async {
                 writer.write_all(&frame).await?;
                 if virtual_display {
@@ -554,7 +569,7 @@ async fn connect(
                     let width = ((width as f64 * factor) as u16).clamp(320, 1920);
                     let height = ((height as f64 * factor) as u16).clamp(320, 1920);
                     let mut desktop = [DESKTOP_SIZE; 7];
-                    for (value, bytes) in [width, height, 200u16].into_iter().zip(desktop[1..].chunks_exact_mut(2)) {
+                    for (value, bytes) in resolution.unwrap_or([width, height, 200u16]).into_iter().zip(desktop[1..].chunks_exact_mut(2)) {
                         bytes.copy_from_slice(&value.to_be_bytes());
                     }
                     writer.write_all(&desktop).await?;
@@ -564,6 +579,10 @@ async fn connect(
             .await??;
             loop {
                 tokio::select! {
+                    changed = desktop_sizes.changed(), if virtual_display => {
+                        changed?;
+                        break;
+                    }
                     changed = sizes.changed() => {
                         changed?;
                         size = *sizes.borrow_and_update();

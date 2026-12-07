@@ -5,6 +5,7 @@ mod files;
 mod git;
 mod viewer;
 mod pairing;
+mod virtual_screen;
 
 use super::*;
 #[cfg(windows)]
@@ -469,6 +470,9 @@ pub(super) struct TerminalUi {
     share_proxy_input: gpui::Entity<InputState>,
     share_proxy_user: gpui::Entity<InputState>,
     share_proxy_password: gpui::Entity<InputState>,
+    virtual_screen_position: Option<UiPoint<Pixels>>,
+    virtual_screen_drag_offset: Option<UiPoint<Pixels>>,
+    virtual_screen_expanded: bool,
     pairing_position: Option<UiPoint<Pixels>>,
     pairing_drag_offset: Option<UiPoint<Pixels>>,
     share_host_dialog: bool,
@@ -778,6 +782,9 @@ impl TerminalUi {
             share_proxy_input,
             share_proxy_user,
             share_proxy_password,
+            virtual_screen_position: None,
+            virtual_screen_drag_offset: None,
+            virtual_screen_expanded: false,
             pairing_position: None,
             pairing_drag_offset: None,
             share_host_dialog: false,
@@ -3121,6 +3128,7 @@ impl Render for TerminalUi {
         {
             root = self.native_menu_actions(root, cx);
         }
+        if let Some(panel) = self.virtual_screen_panel(window, cx) { root = root.child(panel); }
         if let Some(menu) = self.menu {
             let anchor = self.menu_anchors.get()[usize::from(menu != Menu::Pane)];
             let mut items = div()
