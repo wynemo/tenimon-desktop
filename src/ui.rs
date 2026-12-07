@@ -470,9 +470,8 @@ pub(super) struct TerminalUi {
     share_proxy_input: gpui::Entity<InputState>,
     share_proxy_user: gpui::Entity<InputState>,
     share_proxy_password: gpui::Entity<InputState>,
-    virtual_screen_position: Option<UiPoint<Pixels>>,
-    virtual_screen_drag_offset: Option<UiPoint<Pixels>>,
-    virtual_screen_expanded: bool,
+    virtual_screen: gpui::Entity<virtual_screen::VirtualScreenPanel>,
+    terminal_canvas: gpui::Entity<TerminalCanvas>,
     pairing_position: Option<UiPoint<Pixels>>,
     pairing_drag_offset: Option<UiPoint<Pixels>>,
     share_host_dialog: bool,
@@ -747,6 +746,17 @@ impl TerminalUi {
         ));
         let files_focus = cx.focus_handle();
         let files_split = cx.new(|_| gpui_component::resizable::ResizableState::default());
+        let terminal = cx.entity();
+        let virtual_screen =
+            cx.new(|_| virtual_screen::VirtualScreenPanel::new(terminal.downgrade()));
+        let terminal_canvas = cx.new(|cx| {
+            // Floating controls notify their own view; terminal changes invalidate this cache.
+            cx.observe(&terminal, |_, _, cx| cx.notify()).detach();
+            TerminalCanvas {
+                terminal: terminal.downgrade(),
+                blocked: false,
+            }
+        });
         Self {
             about_window: None,
             settings_window: None,
@@ -782,9 +792,8 @@ impl TerminalUi {
             share_proxy_input,
             share_proxy_user,
             share_proxy_password,
-            virtual_screen_position: None,
-            virtual_screen_drag_offset: None,
-            virtual_screen_expanded: false,
+            virtual_screen,
+            terminal_canvas,
             pairing_position: None,
             pairing_drag_offset: None,
             share_host_dialog: false,
@@ -2733,8 +2742,6 @@ impl Render for TerminalUi {
                     .child(error.clone()),
             );
         }
-        let entity = cx.entity();
-        let painting = entity.clone();
         #[cfg(windows)]
         let browser = self.app.tabs[self.app.active].browser.clone();
         #[cfg(windows)]
@@ -2746,6 +2753,12 @@ impl Render for TerminalUi {
         #[cfg(not(windows))]
         let browser_maximized = false;
         let blocked = self.blocked() || browser_maximized;
+        self.terminal_canvas.update(cx, |canvas, cx| {
+            if canvas.blocked != blocked {
+                canvas.blocked = blocked;
+                cx.notify();
+            }
+        });
         let terminal = div()
             .id("terminal-area")
             .flex_1()
@@ -2764,54 +2777,12 @@ impl Render for TerminalUi {
             .on_mouse_up_out(MouseButton::Middle, cx.listener(Self::mouse_up))
             .on_scroll_wheel(cx.listener(Self::scroll))
             .child(
-                canvas(
-                    move |bounds, window, cx| {
-                        entity.update(cx, |this, _| {
-                            this.geometry(bounds, window);
-                            this.panes
-                                .iter()
-                                .map(|geo| {
-                                    let pane = &this.app.tabs[this.app.active].panes[geo.index];
-                                    let cursor = if !blocked && pane.hide_local_pointer() {
-                                        gpui::CursorStyle::None
-                                    } else if this
-                                        .hover
-                                        .as_ref()
-                                        .is_some_and(|(index, _)| *index == geo.index)
-                                    {
-                                        gpui::CursorStyle::PointingHand
-                                    } else if pane.term.mode().intersects(TermMode::MOUSE_MODE) {
-                                        gpui::CursorStyle::Arrow
-                                    } else {
-                                        gpui::CursorStyle::IBeam
-                                    };
-                                    (
-                                        window.insert_hitbox(
-                                            geo.terminal,
-                                            gpui::HitboxBehavior::Normal,
-                                        ),
-                                        cursor,
-                                    )
-                                })
-                                .collect::<Vec<_>>()
-                        })
-                    },
-                    move |bounds, cursors, window, cx| {
-                        for (hitbox, cursor) in cursors {
-                            window.set_cursor_style(cursor, &hitbox);
-                        }
-                        if !blocked {
-                            let focus = painting.read(cx).focus.clone();
-                            window.handle_input(
-                                &focus,
-                                ElementInputHandler::new(bounds, painting.clone()),
-                                cx,
-                            );
-                        }
-                        painting.update(cx, |this, cx| this.paint(window, cx));
-                    },
-                )
-                .size_full(),
+                gpui::AnyView::from(self.terminal_canvas.clone()).cached({
+                    let mut style = gpui::StyleRefinement::default();
+                    style.size.width = Some(gpui::relative(1.).into());
+                    style.size.height = Some(gpui::relative(1.).into());
+                    style
+                }),
             );
 
         let files_visible = self.app.files_settings.visible
@@ -5222,4 +5193,66 @@ fn shell_choices(shell: &settings::ShellSettings) -> (Vec<ShellChoice>, usize) {
             })
     };
     (choices.into_iter().map(ShellChoice).collect(), selected)
+}
+
+// Cache the expensive terminal geometry and paint independently of floating controls.
+struct TerminalCanvas {
+    terminal: gpui::WeakEntity<TerminalUi>,
+    blocked: bool,
+}
+
+impl Render for TerminalCanvas {
+    fn render(&mut self, _: &mut Window, _: &mut ViewContext<Self>) -> impl IntoElement {
+        let entity = self.terminal.upgrade().expect("terminal owns its canvas");
+        let painting = entity.clone();
+        let blocked = self.blocked;
+        canvas(
+            move |bounds, window, cx| {
+                entity.update(cx, |this, _| {
+                    this.geometry(bounds, window);
+                    this.panes
+                        .iter()
+                        .map(|geo| {
+                            let pane = &this.app.tabs[this.app.active].panes[geo.index];
+                            let cursor = if !blocked && pane.hide_local_pointer() {
+                                gpui::CursorStyle::None
+                            } else if this
+                                .hover
+                                .as_ref()
+                                .is_some_and(|(index, _)| *index == geo.index)
+                            {
+                                gpui::CursorStyle::PointingHand
+                            } else if pane.term.mode().intersects(TermMode::MOUSE_MODE) {
+                                gpui::CursorStyle::Arrow
+                            } else {
+                                gpui::CursorStyle::IBeam
+                            };
+                            (
+                                window.insert_hitbox(
+                                    geo.terminal,
+                                    gpui::HitboxBehavior::Normal,
+                                ),
+                                cursor,
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                })
+            },
+            move |bounds, cursors, window, cx| {
+                for (hitbox, cursor) in cursors {
+                    window.set_cursor_style(cursor, &hitbox);
+                }
+                if !blocked {
+                    let focus = painting.read(cx).focus.clone();
+                    window.handle_input(
+                        &focus,
+                        ElementInputHandler::new(bounds, painting.clone()),
+                        cx,
+                    );
+                }
+                painting.update(cx, |this, cx| this.paint(window, cx));
+            },
+        )
+        .size_full()
+    }
 }

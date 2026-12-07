@@ -3,11 +3,12 @@ use super::*;
 impl TerminalUi {
     pub(super) fn virtual_screen_panel(
         &mut self,
-        window: &Window,
+        _window: &Window,
         cx: &mut ViewContext<Self>,
     ) -> Option<gpui::AnyElement> {
         if self.blocked() || self.viewer_open() {
-            self.virtual_screen_drag_offset = None;
+            self.virtual_screen
+                .update(cx, |panel, _| panel.drag_offset = None);
             return None;
         }
         let pane = self.app.tabs[self.app.active].focused();
@@ -18,28 +19,60 @@ impl TerminalUi {
             return None;
         }
         let selected = client.desktop_resolution();
-        let theme = self.app.theme;
-        let viewport = window.viewport_size();
-        let width = px(260.).min(viewport.width);
-        let height = px(if self.virtual_screen_expanded {
-            240.
-        } else {
-            36.
-        });
-        let max_x = (viewport.width - width).max(px(0.));
-        let max_y = (viewport.height - height).max(px(0.));
         let initial = self
             .panes
             .iter()
             .find(|geo| geo.index == self.app.tabs[self.app.active].active)
-            .map(|geo| geo.terminal.origin + point(px(8.), px(8.)))
-            .unwrap_or(point(max_x / 2., px(100.)));
-        let position = self.virtual_screen_position.unwrap_or(initial);
+            .map(|geo| geo.terminal.origin + point(px(8.), px(8.)));
+        self.virtual_screen.update(cx, |panel, _| {
+            panel.theme = self.app.theme;
+            panel.selected = selected;
+            panel.initial = initial;
+        });
+        Some(self.virtual_screen.clone().into_any_element())
+    }
+}
+
+pub(super) struct VirtualScreenPanel {
+    terminal: gpui::WeakEntity<TerminalUi>,
+    theme: ThemeMode,
+    selected: Option<[u16; 3]>,
+    initial: Option<UiPoint<Pixels>>,
+    position: Option<UiPoint<Pixels>>,
+    drag_offset: Option<UiPoint<Pixels>>,
+    expanded: bool,
+}
+
+impl VirtualScreenPanel {
+    pub(super) fn new(terminal: gpui::WeakEntity<TerminalUi>) -> Self {
+        Self {
+            terminal,
+            theme: ThemeMode::default(),
+            selected: None,
+            initial: None,
+            position: None,
+            drag_offset: None,
+            expanded: false,
+        }
+    }
+}
+
+impl Render for VirtualScreenPanel {
+    fn render(&mut self, window: &mut Window, cx: &mut ViewContext<Self>) -> impl IntoElement {
+        let theme = self.theme;
+        let selected = self.selected;
+        let viewport = window.viewport_size();
+        let width = px(260.).min(viewport.width);
+        let height = px(if self.expanded { 240. } else { 36. });
+        let max_x = (viewport.width - width).max(px(0.));
+        let max_y = (viewport.height - height).max(px(0.));
+        let initial = self.initial.unwrap_or(point(max_x / 2., px(100.)));
+        let position = self.position.unwrap_or(initial);
         let position = point(
             position.x.max(px(0.)).min(max_x),
             position.y.max(px(0.)).min(max_y),
         );
-        self.virtual_screen_position = Some(position);
+        self.position = Some(position);
         let label = selected
             .map(|[w, h, _]| format!("{w} × {h} · 2×"))
             .unwrap_or_else(|| "Auto · Fit window".into());
@@ -78,8 +111,7 @@ impl TerminalUi {
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                                    this.virtual_screen_drag_offset =
-                                        Some(event.position - position);
+                                    this.drag_offset = Some(event.position - position);
                                     cx.stop_propagation();
                                     cx.notify();
                                 }),
@@ -95,13 +127,13 @@ impl TerminalUi {
                             .cursor_pointer()
                             .child(format!("{label} ▾"))
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.virtual_screen_expanded = !this.virtual_screen_expanded;
+                                this.expanded = !this.expanded;
                                 cx.stop_propagation();
                                 cx.notify();
                             })),
                     ),
             );
-        if self.virtual_screen_expanded {
+        if self.expanded {
             for (index, resolution) in direct_share::DESKTOP_RESOLUTIONS.into_iter().enumerate() {
                 let label = resolution
                     .map(|[w, h, _]| format!("{w} × {h} · 2×"))
@@ -118,60 +150,71 @@ impl TerminalUi {
                         .hover(|row| row.bg(theme.tab_hover()))
                         .child(label)
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            if let TerminalTransport::Direct(client) = &this.session().transport {
-                                match client.set_desktop_resolution(resolution) {
-                                    Ok(()) => this.app.error = None,
-                                    Err(error) => this.app.error = Some(format!("{error:#}")),
+                            let _ = this.terminal.update(cx, |terminal, cx| {
+                                if let TerminalTransport::Direct(client) =
+                                    &terminal.session().transport
+                                {
+                                    match client.set_desktop_resolution(resolution) {
+                                        Ok(()) => {
+                                            terminal.app.error = None;
+                                            this.selected = resolution;
+                                        }
+                                        Err(error) => {
+                                            terminal.app.error = Some(format!("{error:#}"))
+                                        }
+                                    }
                                 }
-                            }
-                            this.virtual_screen_expanded = false;
+                                cx.notify();
+                            });
+                            this.expanded = false;
                             cx.stop_propagation();
                             cx.notify();
                         })),
                 );
             }
         }
-        if self.virtual_screen_drag_offset.is_none() {
-            return Some(panel.into_any_element());
+        if self.drag_offset.is_none() {
+            return panel.into_any_element();
         }
-        Some(
-            div()
-                .absolute()
-                .inset_0()
-                .occlude()
-                .cursor(gpui::CursorStyle::ClosedHand)
-                .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
-                    if let Some(offset) = this.virtual_screen_drag_offset {
-                        if event.dragging() {
-                            let next = event.position - offset;
-                            this.virtual_screen_position = Some(point(
-                                next.x.max(px(0.)).min(max_x),
-                                next.y.max(px(0.)).min(max_y),
-                            ));
-                        } else {
-                            this.virtual_screen_drag_offset = None;
+        div()
+            .absolute()
+            .inset_0()
+            .occlude()
+            .cursor(gpui::CursorStyle::ClosedHand)
+            .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
+                if let Some(offset) = this.drag_offset {
+                    if event.dragging() {
+                        let next = event.position - offset;
+                        let next =
+                            point(next.x.max(px(0.)).min(max_x), next.y.max(px(0.)).min(max_y));
+                        if this.position == Some(next) {
+                            cx.stop_propagation();
+                            return;
                         }
-                        cx.stop_propagation();
-                        cx.notify();
+                        this.position = Some(next);
+                    } else {
+                        this.drag_offset = None;
                     }
-                }))
-                .on_mouse_up(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.virtual_screen_drag_offset = None;
-                        cx.stop_propagation();
-                        cx.notify();
-                    }),
-                )
-                .on_mouse_up_out(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.virtual_screen_drag_offset = None;
-                        cx.notify();
-                    }),
-                )
-                .child(panel)
-                .into_any_element(),
-        )
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.drag_offset = None;
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.drag_offset = None;
+                    cx.notify();
+                }),
+            )
+            .child(panel)
+            .into_any_element()
     }
 }
