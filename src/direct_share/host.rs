@@ -269,9 +269,7 @@ fn config() -> Result<ServerConfig> {
                 vec![CertificateDer::from(cert.to_vec())],
                 PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.to_vec())),
             )?;
-    config.alpn_protocols = vec![clipboard::SCREEN_ALPN.to_vec(), clipboard::ALPN.to_vec(), transport::ALPN.to_vec(), ALPN.to_vec()];
-    #[cfg(target_os = "macos")]
-    config.alpn_protocols.splice(0..0, [transport::DESKTOP_ALPN.to_vec(), DESKTOP_ALPN.to_vec()]);
+    config.alpn_protocols = vec![ALPN.to_vec(), clipboard::ALPN.to_vec()];
     config.send_tls13_tickets = 0;
     Ok(config)
 }
@@ -307,9 +305,10 @@ async fn serve(
     let setup = async {
         let mut stream = acceptor.accept(socket).await?;
         let protocol = stream.get_ref().1.alpn_protocol();
-        let desktop = protocol == Some(DESKTOP_ALPN) || protocol == Some(transport::DESKTOP_ALPN);
-        ensure!(protocol == Some(ALPN) || protocol == Some(transport::ALPN) || protocol == Some(clipboard::SCREEN_ALPN) || desktop,
-                "Incompatible YiTerm sharing protocol");
+        ensure!(protocol == Some(ALPN), "YiTerm protocol mismatch; update both endpoints");
+        let mode = stream.read_u8().await?;
+        ensure!(mode <= 1, "Invalid YiTerm display mode");
+        let desktop = mode == 1;
         ensure!(!desktop || cfg!(target_os = "macos"), "Virtual desktop requires macOS");
         ensure!(!desktop || (options.share_window.is_none() && options.share_display.is_none()),
                 "Tenimon virtual desktop requires sharing without --share-window or --share-display");
@@ -328,10 +327,10 @@ async fn serve(
         _ = stop.as_mut() => return Ok(()),
         result = timeout(IO_TIMEOUT, setup) => result??,
     };
-    let use_clipboard = stream.get_ref().1.alpn_protocol() == Some(clipboard::SCREEN_ALPN);
-    let enabled = use_clipboard && !options.share_read_only && cfg!(any(target_os = "macos", windows));
+    let enabled = !options.share_read_only && cfg!(any(target_os = "macos", windows));
+    tracing::info!(protocol = "yiterm-screen/4", virtual_display = desktop_size.is_some(), clipboard = enabled, "YiTerm sharing connected");
     let mut token = [0; 32];
-    if use_clipboard {
+    {
         token[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
         token[16..].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
         let mut header = vec![u8::from(cfg!(target_os = "macos")), u8::from(enabled)];
@@ -345,7 +344,7 @@ async fn serve(
     #[cfg(target_os = "macos")]
     let compressed = transport::negotiated(&stream);
     #[cfg(target_os = "macos")]
-    let result = {
+    let session = async {
         let prepared = async {
             if let Some(mut requested) = desktop_size {
                 platform::unlock(&mut stream, size, options, &mut requested, stop.as_mut()).await?;
@@ -364,8 +363,10 @@ async fn serve(
             return Err(error);
         }
         let desktop = if desktop_size.is_some() { workspace.as_mut() } else { None };
-        tokio::select! { result = platform::session(stream, size, options, stop, desktop) => result, result = attachment => result }
+        platform::session(stream, size, options, stop, desktop).await
     };
+    #[cfg(target_os = "macos")]
+    let result = tokio::select! { result = session => result, result = attachment => result };
     #[cfg(not(target_os = "macos"))]
     let result = {
         let _ = (workspace, desktop_size);

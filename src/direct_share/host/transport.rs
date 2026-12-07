@@ -1,14 +1,12 @@
-//! Lossless envelope around the unmodified Kitty/VT stream. Input stays v1.
+//! Common lossless envelope around the unmodified Kitty/VT stream.
 //! Each independently decodable block is at most 64 KiB, with no batching delay.
 use super::*;
 use flate2::{Compression, write::ZlibEncoder};
 
-pub(super) const ALPN: &[u8] = b"yiterm-screen/2";
-pub(super) const DESKTOP_ALPN: &[u8] = b"tenimon-desktop/2";
 const BLOCK: usize = 64 * 1024;
 
 pub(super) fn negotiated(stream: &ServerStream) -> bool {
-    matches!(stream.get_ref().1.alpn_protocol(), Some(p) if p == ALPN || p == DESKTOP_ALPN)
+    stream.get_ref().1.alpn_protocol() == Some(ALPN)
 }
 
 pub(super) async fn write(

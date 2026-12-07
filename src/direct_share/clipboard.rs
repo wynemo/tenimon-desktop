@@ -12,7 +12,6 @@ use exchange::{Backend, Permissions, Progress};
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::net::TcpListener;
 
-pub(super) const SCREEN_ALPN: &[u8] = b"yiterm-screen/3";
 pub(super) const ALPN: &[u8] = b"yiterm-clipboard/1";
 pub(super) const PASTE: &[u8] = b"\x1b[?9010v";
 pub(super) const COPY: &[u8] = b"\x1b[?9010c";

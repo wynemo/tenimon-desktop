@@ -28,8 +28,7 @@ use tokio::{
 };
 use zeroize::Zeroizing;
 
-const ALPN: &[u8] = b"yiterm-screen/1";
-const DESKTOP_ALPN: &[u8] = b"tenimon-desktop/1";
+const ALPN: &[u8] = b"yiterm-screen/4";
 const DESKTOP_SIZE: u8 = 4;
 const MAX_INPUT: usize = 16 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
@@ -544,8 +543,7 @@ async fn connect(
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(verifier))
         .with_no_client_auth();
-    let protocol = if virtual_display { DESKTOP_ALPN } else { ALPN };
-    config.alpn_protocols = if virtual_display || !cfg!(any(target_os = "macos", windows)) { vec![protocol.to_vec()] } else { vec![clipboard::SCREEN_ALPN.to_vec(), protocol.to_vec()] };
+    config.alpn_protocols = vec![ALPN.to_vec()];
     let clipboard_config = config.clone();
     // One deadline covers proxy DNS, TCP, SOCKS negotiation and TLS.
     let mut tls = timeout(IO_TIMEOUT, async {
@@ -560,27 +558,28 @@ async fn connect(
     .context("YiTerm connection timed out")??;
     let connection = tls.get_ref().1;
     let certificate = connection.peer_certificates().and_then(|certs| certs.first()).map(|cert| cert.as_ref().to_vec()).context("Missing host certificate")?;
-    let clipboard_protocol = connection.alpn_protocol() == Some(clipboard::SCREEN_ALPN);
     ensure!(
-        connection.alpn_protocol() == Some(protocol) || clipboard_protocol,
-        "Incompatible YiTerm sharing protocol"
+        connection.alpn_protocol() == Some(ALPN),
+        "YiTerm protocol mismatch; update both the viewer and sharing process"
     );
     if let Err(error) = remember_address(&directory, address, proxy, virtual_display) {
         tracing::warn!(%error, "Cannot save YiTerm connection history");
     }
 
-    let mut remote_mac = false;
-    let clipboard = if clipboard_protocol {
+    let (remote_mac, clipboard) = {
         let size = *sizes.borrow();
-        let mut frame = vec![RESIZE];
+        // Display mode belongs to the common handshake, not a separate protocol.
+        let mut frame = vec![u8::from(virtual_display), RESIZE];
         for field in [size.cols, size.rows, size.pixel_width, size.pixel_height] {
             frame.extend_from_slice(&field.to_be_bytes());
+        }
+        if virtual_display {
+            frame.extend_from_slice(&desktop_frame(size, *desktop_sizes.borrow()));
         }
         timeout(IO_TIMEOUT, tls.write_all(&frame)).await??;
         let mut header = [0; 34];
         timeout(IO_TIMEOUT, tls.read_exact(&mut header)).await??;
-        remote_mac = header[0] == 1;
-        if header[1] == 1 {
+        let clipboard = if header[1] == 1 {
             match clipboard::client(address, proxy, clipboard_config, header[2..].try_into()?, certificate, status.clone()).await {
                 Ok(running) => Some(running),
                 Err(error) => {
@@ -588,16 +587,15 @@ async fn connect(
                     None
                 }
             }
-        } else { None }
-    } else { None };
+        } else { None };
+        (header[0] == 1, clipboard)
+    };
+    tracing::info!(protocol = "yiterm-screen/4", virtual_display, clipboard = clipboard.is_some(), "YiTerm viewer connected");
     let (mut reader, mut writer) = tokio::io::split(tls);
     let receive = async {
-        let mut buffer = [0; MAX_INPUT];
         loop {
-            let n = reader.read(&mut buffer).await?;
-            if n == 0 || output.send(buffer[..n].to_vec()).await.is_err() {
-                return Ok(());
-            }
+            let Some(frame) = read_screen_frame(&mut reader).await? else { return Ok(()); };
+            if output.send(frame).await.is_err() { return Ok(()); }
         }
     };
     let send = async {
@@ -618,16 +616,7 @@ async fn connect(
             timeout(IO_TIMEOUT, async {
                 writer.write_all(&frame).await?;
                 if virtual_display {
-                    let width = if size.pixel_width > 0 { u32::from(size.pixel_width) } else { u32::from(size.cols) * 8 };
-                    let height = if size.pixel_height > 0 { u32::from(size.pixel_height) } else { u32::from(size.rows) * 16 };
-                    let factor = 1920.0 / width.max(height).max(1920) as f64;
-                    let width = ((width as f64 * factor) as u16).clamp(320, 1920);
-                    let height = ((height as f64 * factor) as u16).clamp(320, 1920);
-                    let mut desktop = [DESKTOP_SIZE; 7];
-                    for (value, bytes) in resolution.unwrap_or([width, height, 200u16]).into_iter().zip(desktop[1..].chunks_exact_mut(2)) {
-                        bytes.copy_from_slice(&value.to_be_bytes());
-                    }
-                    writer.write_all(&desktop).await?;
+                    writer.write_all(&desktop_frame(size, resolution)).await?;
                 }
                 writer.flush().await
             })
@@ -665,33 +654,14 @@ async fn connect(
                     bytes = input.recv() => {
                         let Some(bytes) = bytes else { return Ok(()); };
                         let paste = bytes.as_slice() == clipboard::PASTE
-                            || (clipboard_protocol && bytes.as_slice() == b"\x16");
+                            || bytes.as_slice() == b"\x16";
                         if paste {
                             if let Some(clipboard) = &clipboard {
                                 clipboard.request_paste();
                                 pending_paste = Some(std::time::Instant::now());
                                 let _ = status.try_send("Syncing clipboard before paste…".into());
-                            } else if !clipboard_protocol {
-                                let text = tokio::task::spawn_blocking(|| -> Result<String> {
-                                    Ok(arboard::Clipboard::new()?.get_text()?)
-                                }).await?;
-                                match text {
-                                    Ok(text) => {
-                                        let safe = text.replace('\x1b', "");
-                                        let text = format!("\x1b[200~{safe}\x1b[201~");
-                                        for block in text.as_bytes().chunks(MAX_INPUT) {
-                                            let [hi, lo] = (block.len() as u16).to_be_bytes();
-                                            timeout(IO_TIMEOUT, async {
-                                                writer.write_all(&[INPUT, hi, lo]).await?;
-                                                writer.write_all(block).await?;
-                                                writer.flush().await
-                                            }).await??;
-                                        }
-                                    }
-                                    Err(error) => { let _ = status.try_send(format!("Clipboard has no text: {error:#}")); }
-                                }
                             } else {
-                                let _ = status.try_send("Clipboard paste needs control enabled on the host".into());
+                                let _ = status.try_send("Clipboard unavailable: enable control on the host and reconnect".into());
                             }
                             continue;
                         }
@@ -718,4 +688,45 @@ async fn connect(
         }
     };
     tokio::select! { result = receive => result, result = send => result }
+}
+
+fn desktop_frame(size: PtySize, resolution: Option<[u16; 3]>) -> [u8; 7] {
+    let width = if size.pixel_width > 0 { u32::from(size.pixel_width) } else { u32::from(size.cols) * 8 };
+    let height = if size.pixel_height > 0 { u32::from(size.pixel_height) } else { u32::from(size.rows) * 16 };
+    let factor = 1920.0 / width.max(height).max(1920) as f64;
+    let width = ((width as f64 * factor) as u16).clamp(320, 1920);
+    let height = ((height as f64 * factor) as u16).clamp(320, 1920);
+    let mut frame = [DESKTOP_SIZE; 7];
+    for (value, bytes) in resolution.unwrap_or([width, height, 200]).into_iter().zip(frame[1..].chunks_exact_mut(2)) {
+        bytes.copy_from_slice(&value.to_be_bytes());
+    }
+    frame
+}
+
+async fn read_screen_frame(reader: &mut (impl AsyncReadExt + Unpin)) -> Result<Option<Vec<u8>>> {
+    let mut header = [0; 9];
+    // EOF is clean only at the boundary between complete frames.
+    if reader.read(&mut header[..1]).await? == 0 { return Ok(None); }
+    reader.read_exact(&mut header[1..]).await?;
+    let raw = u32::from_be_bytes(header[1..5].try_into()?) as usize;
+    let length = u32::from_be_bytes(header[5..9].try_into()?) as usize;
+    ensure!((1..=65536).contains(&raw) && (1..=65536).contains(&length), "Invalid screen frame length");
+    let mut payload = vec![0; length];
+    reader.read_exact(&mut payload).await?;
+    match header[0] {
+        0 => {
+            ensure!(raw == length, "Invalid raw screen frame length");
+            Ok(Some(payload))
+        }
+        1 => {
+            let mut decoder = flate2::Decompress::new(true);
+            let mut decoded = vec![0; raw + 1];
+            let result = decoder.decompress(&payload, &mut decoded, flate2::FlushDecompress::Finish)?;
+            ensure!(result == flate2::Status::StreamEnd && decoder.total_in() == length as u64 && decoder.total_out() == raw as u64,
+                "Invalid compressed screen frame");
+            decoded.truncate(raw);
+            Ok(Some(decoded))
+        }
+        _ => anyhow::bail!("Unknown screen frame codec"),
+    }
 }
