@@ -41,33 +41,66 @@ pub struct Picture {
     pub height: u32,
     #[cfg(not(target_os = "linux"))]
     pub render: Arc<gpui::RenderImage>,
+    #[cfg(target_os = "linux")]
     rgba: image::RgbaImage,
     #[cfg(target_os = "linux")]
     texture: std::sync::OnceLock<eframe::egui::TextureHandle>,
 }
 impl Picture {
     fn new(rgba: image::RgbaImage) -> Self {
+        #[cfg(not(target_os = "linux"))]
+        let rgba = {
+            let mut bgra = rgba;
+            for pixel in bgra.pixels_mut() {
+                pixel.0.swap(0, 2);
+            }
+            bgra
+        };
+        Self::from_native(rgba)
+    }
+    // Native pixels are BGRA on GPUI and RGBA on Linux. Composition and replay
+    // keep this order, so only newly decoded wire pixels need conversion.
+    fn from_native(pixels: image::RgbaImage) -> Self {
         Self {
-            width: rgba.width(),
-            height: rgba.height(),
+            width: pixels.width(),
+            height: pixels.height(),
             #[cfg(not(target_os = "linux"))]
-            render: {
-                // GPUI's sprite shader expects BGRA bytes.
-                let mut bgra = rgba.clone();
-                for pixel in bgra.pixels_mut() {
-                    pixel.0.swap(0, 2);
-                }
-                Arc::new(gpui::RenderImage::new(vec![image::Frame::new(bgra)]))
-            },
-            rgba,
+            render: Arc::new(gpui::RenderImage::new(vec![image::Frame::new(pixels)])),
+            #[cfg(target_os = "linux")]
+            rgba: pixels,
             #[cfg(target_os = "linux")]
             texture: Default::default(),
         }
     }
+    fn pixels(&self) -> &[u8] {
+        #[cfg(not(target_os = "linux"))]
+        {
+            self.render.as_bytes(0).expect("Kitty picture has one frame")
+        }
+        #[cfg(target_os = "linux")]
+        {
+            self.rgba.as_raw()
+        }
+    }
+    fn copy_region(&self, x: u32, y: u32, w: u32, h: u32) -> image::RgbaImage {
+        let stride = self.width as usize * 4;
+        let row_bytes = w as usize * 4;
+        let source = self.pixels();
+        let mut pixels = Vec::with_capacity(row_bytes * h as usize);
+        if x == 0 && w == self.width {
+            let start = y as usize * stride;
+            pixels.extend_from_slice(&source[start..start + h as usize * stride]);
+        } else {
+            for row in y as usize..(y + h) as usize {
+                let start = row * stride + x as usize * 4;
+                pixels.extend_from_slice(&source[start..start + row_bytes]);
+            }
+        }
+        image::RgbaImage::from_raw(w, h, pixels).expect("Kitty region has packed pixels")
+    }
     fn cache_bytes(&self) -> usize {
-        // Desktop backends retain CPU pixels for canvas patch composition in
-        // addition to the render image. Include both in the existing budget.
-        self.width as usize * self.height as usize * if cfg!(target_os = "linux") { 4 } else { 8 }
+        // GPUI's render image also owns the CPU baseline; do not charge it twice.
+        self.width as usize * self.height as usize * 4
     }
     #[cfg(target_os = "linux")]
     pub fn texture(&self, cx: &eframe::egui::Context) -> eframe::egui::TextureId {
@@ -135,6 +168,7 @@ pub struct Graphics {
     images: BTreeMap<u32, Arc<Picture>>,
     canvas_images: BTreeMap<u32, CanvasImage>,
     delta_images: std::collections::BTreeSet<u32>,
+    // Native channel order, matching Picture::pixels (including residuals).
     replay_images: ReplayStore<image::RgbaImage>,
     replay_pending: BTreeMap<u32, u16>,
     placements: Vec<Placement>,
@@ -505,7 +539,7 @@ impl Graphics {
             c.insert(b'f', 32);
             c.remove(&b'K');
             c.remove(&b'J');
-            self.finish(c, Ok(Picture::new(pixels)), term);
+            self.finish(c, Ok(Picture::from_native(pixels)), term);
             return;
         }
         if action == b'd' {
@@ -812,7 +846,9 @@ impl Graphics {
                     && u64::from(patch.x) + u64::from(w) <= u64::from(base.canvas.x) + u64::from(base.picture.width)
                     && u64::from(patch.y) + u64::from(h) <= u64::from(base.canvas.y) + u64::from(base.picture.height)
                 {
-                    let mut pixels = base.picture.rgba.clone();
+                    let mut pixels = base.picture.copy_region(
+                        0, 0, base.picture.width, base.picture.height,
+                    );
                     let dx = (patch.x - base.canvas.x) as usize;
                     let dy = (patch.y - base.canvas.y) as usize;
                     let stride = base.picture.width as usize * 4;
@@ -821,7 +857,7 @@ impl Graphics {
                         let from = row * incoming.width as usize * 4;
                         let to = (dy + row) * stride + dx * 4;
                         let destination = &mut target[to..to + w as usize * 4];
-                        let source = &incoming.rgba.as_raw()[from..from + w as usize * 4];
+                        let source = &incoming.pixels()[from..from + w as usize * 4];
                         if delta {
                             for (old, residual) in destination.chunks_exact_mut(4).zip(source.chunks_exact(4)) {
                                 for channel in 0..3 {
@@ -833,7 +869,7 @@ impl Graphics {
                             destination.copy_from_slice(source);
                         }
                     }
-                    picture = Arc::new(Picture::new(pixels));
+                    picture = Arc::new(Picture::from_native(pixels));
                     canvas = Some(base.canvas);
                     w = picture.width;
                     h = picture.height;
@@ -848,10 +884,10 @@ impl Graphics {
                 // the whole accumulated tile. Sender and viewer charge RGBA
                 // bytes identically and insert in stream order.
                 let origin = canvas.unwrap();
-                let pixels = image::imageops::crop_imm(
-                    &picture.rgba, patch.x - origin.x, patch.y - origin.y,
+                let pixels = picture.copy_region(
+                    patch.x - origin.x, patch.y - origin.y,
                     incoming.width, incoming.height,
-                ).to_image();
+                );
                 self.replay_images.insert(token, incoming.width as usize, incoming.height as usize, pixels);
             }
             self.images.insert(id, picture.clone());
@@ -994,7 +1030,11 @@ impl Graphics {
                 let [w, h] = self.extent(p);
                 [base_x, base_y, base_x + f64::from(w), base_y + f64::from(h)]
             };
-            if edges[3] <= 0. || edges[1] >= term.screen_lines() as f64 * f64::from(self.cell[1]) {
+            if edges[2] <= 0.
+                || edges[0] >= term.columns() as f64 * f64::from(self.cell[0])
+                || edges[3] <= 0.
+                || edges[1] >= term.screen_lines() as f64 * f64::from(self.cell[1])
+            {
                 continue;
             }
             draws.push(Draw {
