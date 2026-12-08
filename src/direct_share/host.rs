@@ -223,6 +223,7 @@ async fn listen(
             return Ok(());
         }
         if let Err(error) = result {
+            tracing::warn!(%peer, error = %format!("{error:#}"), "Tenimon sharing connection ended");
             eprintln!("Tenimon connection from {peer} ended: {error:#}");
         }
     }
@@ -344,6 +345,14 @@ async fn serve(
     let mut desktop: Option<VirtualDesktop> = None;
     #[cfg(target_os = "macos")]
     let session = async {
+        // loginwindow must see display sleep blocked when authentication ends,
+        // not only after the capture child has started. Keep this across child
+        // handoffs, virtual-display setup and every later unlock in this viewer.
+        let _activity = if options.share_read_only {
+            None
+        } else {
+            Some(tenimon::screen_share::unlock::ControlActivity::begin()?)
+        };
         // The virtual display helper waits synchronously for WindowServer.
         // Accept the advertised clipboard socket first, while this runtime can
         // service it; otherwise a failed display setup leaves that socket in

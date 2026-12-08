@@ -252,16 +252,26 @@ public func captureUnlock(_ bytes: UnsafePointer<UInt8>, _ length: Int, _ cancel
 
 // A control viewer must retain display wakefulness after manual unlock. A
 // UserIsActive tickle alone can expire after ten seconds on a sleeping Mac.
+@_cdecl("tenimon_control_activity_begin")
+public func beginControlActivity(_ assertion: UnsafeMutablePointer<UInt32>) -> Int32 {
+    IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
+        IOPMAssertionLevel(kIOPMAssertionLevelOn), "Tenimon active control session" as CFString,
+        assertion)
+}
+
+@_cdecl("tenimon_control_activity_end")
+public func endControlActivity(_ assertion: UInt32) {
+    IOPMAssertionRelease(assertion)
+}
+
 final class ScreenSharingActivity {
     private var assertion: IOPMAssertionID = 0
     init() throws {
-        guard IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
-            IOPMAssertionLevel(kIOPMAssertionLevelOn), "Tenimon active control session" as CFString,
-            &assertion) == kIOReturnSuccess else {
+        guard beginControlActivity(&assertion) == kIOReturnSuccess else {
             throw CaptureFailure(message: "Cannot keep the display awake for remote control")
         }
     }
-    deinit { IOPMAssertionRelease(assertion) }
+    deinit { endControlActivity(assertion) }
 }
 
 @_cdecl("tenimon_clipboard_version")

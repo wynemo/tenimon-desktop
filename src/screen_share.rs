@@ -271,6 +271,11 @@ mod macos {
     }
 
     pub fn run(o: &Options) -> Result<()> {
+        let _activity = if !o.share_list && !o.share_read_only {
+            Some(super::unlock::ControlActivity::begin()?)
+        } else {
+            None
+        };
         if !o.share_list {
             anyhow::ensure!(
                 std::io::stdin().is_terminal() && std::io::stdout().is_terminal(),

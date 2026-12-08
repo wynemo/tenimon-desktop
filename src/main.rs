@@ -1791,6 +1791,7 @@ fn main() -> Result<()> {
         && std::env::args_os().nth(1).as_deref()
             == Some(std::ffi::OsStr::new("--internal-unlock-screen"))
     {
+        let _logging = logging::init(None, None)?;
         let result = tenimon::screen_share::unlock::submit_once(false);
         if let Err(error) = &result {
             if let Some(failure) = error.downcast_ref::<tenimon::screen_share::unlock::PreparationFailure>() {
@@ -1837,6 +1838,8 @@ fn main() -> Result<()> {
         return Ok(());
     }
     if let Some(address) = args.share_listen {
+        #[cfg(target_os = "macos")]
+        let _logging = logging::init(args.config.as_deref(), args.log_filter.as_deref())?;
         #[cfg(any(target_os = "macos", target_os = "linux", windows))]
         return direct_share::host::run(address, &args.screen_share);
         #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]

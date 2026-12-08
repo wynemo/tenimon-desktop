@@ -7,13 +7,19 @@ fn capture_command(o: &Options, virtual_display: Option<u32>) -> Result<CommandB
     // portable-pty connects stderr and stdout to the same PTY. Native macOS
     // diagnostics can otherwise land in the middle of a Kitty Base64 chunk.
     // Redirect before exec so even framework startup messages stay off-wire.
-    let directory = std::env::var_os("TENIMON_LOG_DIRECTORY")
+    let environment = crate::logging::child_environment();
+    let directory = environment.iter()
+        .find_map(|(key, value)| (*key == "TENIMON_LOG_DIRECTORY").then(|| std::ffi::OsString::from(value)))
+        .or_else(|| std::env::var_os("TENIMON_LOG_DIRECTORY"))
         .map(std::path::PathBuf::from)
         .map(Ok)
         .unwrap_or_else(crate::logging::default_directory)?;
     std::fs::create_dir_all(&directory)?;
     let diagnostics = crate::logging::current_log_path(&directory);
     let mut command = CommandBuilder::new("/bin/sh");
+    for (key, value) in environment {
+        command.env(key, value);
+    }
     command.args(["-c", "exec \"$@\" 2>>\"$TENIMON_CAPTURE_STDERR\"", "tenimon-capture"]);
     command.arg(std::env::current_exe()?);
     command.env("TENIMON_CAPTURE_STDERR", diagnostics);
@@ -141,6 +147,9 @@ pub(super) async fn unlock(
     let fd = AsyncFd::new(fd)?;
     let mut command = CommandBuilder::new(std::env::current_exe()?);
     command.arg("--internal-unlock-screen");
+    for (key, value) in crate::logging::child_environment() {
+        command.env(key, value);
+    }
     command.env("TERM", "xterm-256color");
     let mut child = pair.slave.spawn_command(command)?;
     drop(pair.slave);
@@ -185,11 +194,13 @@ pub(super) async fn unlock(
                 }
             }).await??;
             if !status.success() {
+                tracing::warn!(exit_code = status.exit_code(), "Mac unlock helper failed");
                 if let Some(failure) = tenimon::screen_share::unlock::PreparationFailure::from_exit_code(status.exit_code()) {
                     anyhow::bail!("Mac unlock failed; no virtual display was created: {failure}");
                 }
                 anyhow::bail!("Mac unlock failed; no virtual display was created (unlock process exit code {})", status.exit_code());
             }
+            tracing::info!("Mac unlock helper completed");
             Ok(())
         };
         tokio::select! {

@@ -8,6 +8,8 @@ use std::{
 };
 use zeroize::{Zeroize, Zeroizing};
 unsafe extern "C" {
+    fn tenimon_control_activity_begin(assertion: *mut u32) -> i32;
+    fn tenimon_control_activity_end(assertion: u32);
     fn tenimon_capture_locked() -> i32;
     fn tenimon_capture_unlock_ready() -> i32;
     fn tenimon_capture_unlock(
@@ -16,6 +18,25 @@ unsafe extern "C" {
         cancelled: Option<extern "C" fn() -> i32>,
     ) -> i32;
 }
+
+/// Hold before revealing the login screen, through capture startup and teardown.
+pub struct ControlActivity(u32);
+impl ControlActivity {
+    pub fn begin() -> Result<Self> {
+        let mut assertion = 0;
+        let status = unsafe { tenimon_control_activity_begin(&mut assertion) };
+        ensure!(status == 0, "Cannot keep the display awake for remote control ({status})");
+        tracing::info!(assertion, "Mac control wake assertion acquired");
+        Ok(Self(assertion))
+    }
+}
+impl Drop for ControlActivity {
+    fn drop(&mut self) {
+        unsafe { tenimon_control_activity_end(self.0) };
+        tracing::info!(assertion = self.0, "Mac control wake assertion released");
+    }
+}
+
 pub fn locked() -> bool {
     unsafe { tenimon_capture_locked() == 1 }
 }
@@ -25,13 +46,22 @@ extern "C" fn cancelled() -> i32 {
 struct Prompt {
     mode: libc::termios,
     signals: Vec<(i32, libc::sighandler_t)>,
+    output: Box<dyn Write>,
 }
 impl Prompt {
     fn enter() -> Result<Self> {
         ensure!(
-            std::io::stdin().is_terminal() && std::io::stderr().is_terminal(),
+            std::io::stdin().is_terminal()
+                && (std::io::stderr().is_terminal() || std::io::stdout().is_terminal()),
             "Mac is locked; unlock requires an interactive SSH terminal (ssh -t)"
         );
+        // Capture diagnostics go to a file, but stdout still carries the PTY.
+        // Only the fixed prompt goes there; tracing never writes to this channel.
+        let output: Box<dyn Write> = if std::io::stderr().is_terminal() {
+            Box::new(std::io::stderr())
+        } else {
+            Box::new(std::io::stdout())
+        };
         let mut mode = unsafe { std::mem::zeroed::<libc::termios>() };
         ensure!(
             unsafe { libc::tcgetattr(0, &mut mode) } == 0,
@@ -57,7 +87,7 @@ impl Prompt {
         unsafe {
             libc::tcflush(0, libc::TCIFLUSH);
         }
-        Ok(Self { mode, signals })
+        Ok(Self { mode, signals, output })
     }
 }
 impl Drop for Prompt {
@@ -69,7 +99,8 @@ impl Drop for Prompt {
                 libc::signal(signal, handler);
             }
         }
-        let _ = std::io::stderr().write_all(b"\r\n");
+        let _ = self.output.write_all(b"\r\n");
+        let _ = self.output.flush();
     }
 }
 // Fixed process exit codes carry preparation errors back to the sharing host.
@@ -97,11 +128,24 @@ pub fn submit_once(read_only: bool) -> Result<()> {
     if !locked() {
         return Ok(());
     }
+    let started = Instant::now();
+    tracing::info!(read_only, "Mac unlock started");
+    let result = submit_password(read_only);
+    match &result {
+        Ok(()) => tracing::info!(elapsed_ms = started.elapsed().as_millis() as u64, "Mac unlock succeeded"),
+        Err(error) => tracing::warn!(elapsed_ms = started.elapsed().as_millis() as u64, %error, "Mac unlock failed or cancelled"),
+    }
+    result
+}
+
+fn submit_password(read_only: bool) -> Result<()> {
     ensure!(
         !read_only,
         "Mac is locked; read-only sharing does not collect an unlock password"
     );
+    let _activity = ControlActivity::begin()?;
     let readiness = unsafe { tenimon_capture_unlock_ready() };
+    tracing::info!(readiness, "Mac unlock preparation finished");
     if readiness < 0 {
         return Err(PreparationFailure(match readiness {
             -3 => 20,
@@ -112,9 +156,10 @@ pub fn submit_once(read_only: bool) -> Result<()> {
     if !locked() {
         return Ok(());
     }
-    let _prompt = Prompt::enter()?;
-    std::io::stderr().write_all(b"Mac locked. Login password (hidden; Ctrl+] cancels): ")?;
-    std::io::stderr().flush()?;
+    let mut prompt = Prompt::enter()?;
+    prompt.output.write_all(b"Mac locked. Login password (hidden; Ctrl+] cancels): ")?;
+    prompt.output.flush()?;
+    tracing::info!("Mac unlock awaiting password");
     let mut password = Zeroizing::new(Vec::new());
     // Display metadata, focus reports and terminal replies can arrive after
     // tcflush, including across multiple reads. Never treat their ESC prefix
@@ -192,7 +237,10 @@ pub fn submit_once(read_only: bool) -> Result<()> {
         !password.is_empty() && std::str::from_utf8(&password).is_ok(),
         "Unlock password must be nonempty UTF-8"
     );
-    match unsafe { tenimon_capture_unlock(password.as_ptr(), password.len(), Some(cancelled)) } {
+    tracing::info!("Mac unlock submission requested");
+    let result = unsafe { tenimon_capture_unlock(password.as_ptr(), password.len(), Some(cancelled)) };
+    tracing::info!(result, "Mac unlock confirmation finished");
+    match result {
         0 => Ok(()),
         1 => bail!("Mac is still locked after waiting 30 seconds. This does not confirm an incorrect password. Check the Mac login screen; password submitted once, no automatic retry"),
         2 => bail!("Mac loginwindow did not confirm the submit action and the session is still locked after 30 seconds. Check the Mac login screen; no automatic retry"),
