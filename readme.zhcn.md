@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/icons/tenimon.svg" alt="Tenimon" width="128" height="128">
+</p>
+
 # tenimon
 
 [English](readme.md) | 简体中文

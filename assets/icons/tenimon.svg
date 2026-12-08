@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 48 48" shape-rendering="crispEdges" role="img" aria-labelledby="title desc">
+  <title id="title">Tenimon pixel icon</title>
+  <desc id="desc">A silver portal around a neon blue terminal, drawn on a 48 by 48 grid.</desc>
+  <g id="background">
+    <rect width="48" height="48" fill="#060b18"/>
+    <path fill="#091327" d="M10 10h28v32H10z"/>
+    <path fill="#0a1f43" d="M12 35h24v6H12z"/>
+    <path fill="#0b3476" d="M13 35h22v4H13z"/>
+  </g>
+  <g id="recess">
+    <path fill="#102339" d="M11 7h26v33h-1v-2h-1v-2H13v2h-1v2h-1z"/>
+    <path fill="#123966" d="M12 8h24v29h-1v-2H13v2h-1z"/>
+    <path fill="#19549c" d="M13 9h22v27h-1v-2H14v2h-1z"/>
+    <path fill="#1b75ca" d="M13 15h1v17h-1zM34 15h1v17h-1z"/>
+  </g>
+  <g id="screen">
+    <path fill="#0877ee" d="M15 9h18v1h2v26h-2v1H15v-1h-2V10h2z"/>
+    <rect x="14" y="10" width="20" height="26" fill="#0bc5f8"/>
+    <rect x="15" y="11" width="18" height="24" fill="#075be2"/>
+    <path fill="#084cc1" d="M16 13h16v19H16z"/>
+    <path fill="#0b419f" d="M18 15h12v14H18z"/>
+    <path fill="#0a89fa" d="M15 33h18v2H15z"/>
+    <path fill="#30e8ff" d="M14 10h20v1H14zM14 35h20v1H14zM14 11h1v24h-1zM33 11h1v24h-1z"/>
+    <path fill="#c3fcff" d="M15 10h18v1H15zM15 35h18v1H15z"/>
+    <path fill="#edfeff" d="M14 10h2v1h-1v2h-1zM32 10h2v3h-1v-2h-1zM14 33h1v2h1v1h-2zM33 33h1v3h-2v-1h1z"/>
+  </g>
+  <g id="silver-frame">
+    <path fill="#020710" d="M9 4h30v1h2v36h-1v2h-5v-1h-1V9H14v33h-1v1H8v-2H7V5h2z"/>
+    <path fill="#747f90" d="M9 4h30v1h1v36h-1v1h-3v-1h-1V8H13v33h-1v1H9v-1H8V5h1z"/>
+    <path fill="#aeb9c7" d="M9 5h30v1h1v34h-1v1h-3V8H12v33H9v-1H8V6h1z"/>
+    <path fill="#d9e1e9" d="M9 4h30v1h1v1h-2v1H10V6H8V5h1z"/>
+    <path fill="#f7fbff" d="M10 4h28v1H10zM22 5h4v1h-4z"/>
+    <path fill="#bfcbd8" d="M11 6h8v1h10V6h8v1h-2v1H13V7h-2z"/>
+    <path fill="#e9f0f7" d="M20 6h8v1h-8z"/>
+    <path fill="#ebf1f5" d="M8 6h1v34H8zM39 6h1v34h-1z"/>
+    <path fill="#cdd6df" d="M9 7h1v33H9zM38 7h1v33h-1z"/>
+    <path fill="#929eae" d="M10 8h1v24h-1zM37 8h1v24h-1z"/>
+    <path fill="#616e81" d="M11 8h1v33h-1zM36 8h1v33h-1z"/>
+    <path fill="#bac4d0" d="M10 32h1v9h-1zM37 32h1v9h-1z"/>
+    <path fill="#eaf0f5" d="M9 41h3v1H9zM36 41h3v1h-3z"/>
+  </g>
+  <g id="terminal-prompt">
+    <path fill="#0276f5" d="M18 18h3v1h1v1h1v1h1v1h1v2h-1v1h-1v1h-1v1h-1v1h-3v-3h1v-1h1v-1h1v-1h-1v-1h-1v-1h-1zM23 25h8v3h-8z"/>
+    <path fill="#f3fbff" d="M19 19h2v1h1v1h1v1h1v2h-1v1h-1v1h-1v1h-2v-2h1v-1h1v-2h-1v-1h-1z"/>
+    <rect x="24" y="25" width="6" height="2" fill="#f3fbff"/>
+  </g>
+</svg>
