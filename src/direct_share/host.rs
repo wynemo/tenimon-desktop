@@ -19,10 +19,6 @@ mod platform;
 mod virtual_desktop;
 #[cfg(target_os = "macos")]
 use virtual_desktop::VirtualDesktop;
-#[cfg(target_os = "macos")]
-type HostWorkspace = Option<VirtualDesktop>;
-#[cfg(not(target_os = "macos"))]
-type HostWorkspace = ();
 
 mod telemetry;
 mod transport;
@@ -214,7 +210,6 @@ async fn listen(
     stop: impl std::future::Future<Output = ()>,
 ) -> Result<()> {
     let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
-    let mut workspace = HostWorkspace::default();
     let stop = stop.fuse();
     tokio::pin!(stop);
     loop {
@@ -223,7 +218,7 @@ async fn listen(
             _ = &mut stop => return Ok(()),
             result = listener.accept() => result?,
         };
-        let result = serve(socket, &listener, &acceptor, options, stop.as_mut(), &mut workspace).await;
+        let result = serve(socket, &listener, &acceptor, options, stop.as_mut()).await;
         if stop.is_terminated() {
             return Ok(());
         }
@@ -294,7 +289,6 @@ async fn serve(
     acceptor: &tokio_rustls::TlsAcceptor,
     options: &Options,
     mut stop: std::pin::Pin<&mut impl std::future::Future<Output = ()>>,
-    workspace: &mut HostWorkspace,
 ) -> Result<()> {
     socket.set_nodelay(true)?;
     // Keep TCP's queued old screen data bounded on a slow uplink. Backpressure
@@ -344,6 +338,10 @@ async fn serve(
     };
     #[cfg(target_os = "macos")]
     let compressed = transport::negotiated(&stream);
+    // Own the display per viewer so every exit (including cancellation by the
+    // clipboard attachment) closes the helper and releases the virtual screen.
+    #[cfg(target_os = "macos")]
+    let mut desktop: Option<VirtualDesktop> = None;
     #[cfg(target_os = "macos")]
     let session = async {
         // The virtual display helper waits synchronously for WindowServer.
@@ -363,30 +361,27 @@ async fn serve(
         let prepared = async {
             if let Some(mut requested) = desktop_size {
                 platform::unlock(&mut stream, size, options, &mut requested, stop.as_mut()).await?;
-                if workspace.is_none() { *workspace = Some(VirtualDesktop::create(requested)?); }
-                workspace.as_mut().context("Missing virtual display owner")?.resize(requested)?;
+                desktop = Some(VirtualDesktop::create(requested)?);
             }
             Ok::<_, anyhow::Error>(())
         }.await;
         if let Err(error) = prepared {
-            if workspace.as_mut().is_some_and(|owner| !owner.is_running()) {
-                *workspace = None;
-            }
             let message = format!("\r\nYiTerm virtual desktop: {error:#}\r\n");
             let _ = timeout(IO_TIMEOUT, transport::write(&mut stream, compressed, message.as_bytes())).await;
             let _ = timeout(IO_TIMEOUT, stream.shutdown()).await;
             return Err(error);
         }
-        let desktop = if desktop_size.is_some() { workspace.as_mut() } else { None };
-        platform::session(stream, size, options, stop, desktop).await
+        platform::session(stream, size, options, stop, desktop.as_mut()).await
     };
     #[cfg(target_os = "macos")]
     let result = tokio::select! { result = session => result, result = attachment => result };
     #[cfg(not(target_os = "macos"))]
     let result = {
-        let _ = (workspace, desktop_size, clipboard_attached);
+        let _ = (desktop_size, clipboard_attached);
         tokio::select! { result = platform::session(stream, size, options, stop) => result, result = attachment => result }
     };
+    #[cfg(target_os = "macos")]
+    drop(desktop);
     eprintln!("YiTerm viewer disconnected.");
     result
 }

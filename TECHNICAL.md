@@ -941,7 +941,7 @@ GPUI 观看端将浮动框的拖动状态放在独立视图中；拖动只更新
 
 ### 虚拟屏生命周期
 
-`src/direct_share/host/virtual_desktop.rs` 启动同一 YiTerm 二进制的内部辅助入口。`native/VirtualDisplay.m` 在独立进程里运行 `dispatch_main`，通过私有 stdin/stdout JSON 接收尺寸请求，在主队列创建、调整并异步等待虚拟屏注册。监听进程在客户端断线后仍持有辅助进程，重连复用虚拟屏；停止共享或退出监听进程才关闭管道、释放虚拟屏，超时结束辅助进程。它不是另一个用户登录会话。
+`src/direct_share/host/virtual_desktop.rs` 启动同一 YiTerm 二进制的内部辅助入口。`native/VirtualDisplay.m` 在独立进程里运行 `dispatch_main`，通过私有 stdin/stdout JSON 接收尺寸请求，在主队列创建、调整并异步等待虚拟屏注册。每条观看连接独立持有辅助进程；对端断开、连接出错、准备失败或停止共享时关闭管道、释放虚拟屏，超时结束辅助进程。共享服务在对端断开后继续监听，重连时重新创建虚拟屏。它不是另一个用户登录会话。
 
 该结构参考 `mymosh/cindy/apps/desktop/native/remote-desktop/macos-viewer-display.m`。与 Cindy 一样，通过 `CGConfigureDisplayMirrorOfDisplay(configuration, originalMain, virtualDisplay)` 让原主屏跟随虚拟屏，保证虚拟屏是可绘制、可采集的画面源。Cindy 的普通整屏采集使用 `macos-capture.m` 中的 CGDisplayStream；YiTerm 继续使用 ScreenCaptureKit，按虚拟屏 ID 选择源。显示器描述符使用不同的非零序列号及完整色度参数。接口参考 Chromium： https://raw.githubusercontent.com/chromium/chromium/main/ui/display/mac/test/virtual_display_util_mac.mm 。系统不支持私有接口时明确报错。
 
@@ -955,7 +955,7 @@ GPUI 观看端将浮动框的拖动状态放在独立视图中；拖动只更新
 
 虚拟屏连接在创建／调整显示器之前检查锁屏状态；已锁屏时先通过现有加密连接和 PTY 提示输入一次 Mac 登录密码（不回显），解锁成功后才创建／调整虚拟屏。取消、失败、观看端断开或停止共享均结束本次准备，不自动重试密码；只读连接要求先在 Mac 本机解锁。显示器布局快照使用 online 列表，包含镜像从屏和休眠屏；枚举失败时记录错误码、online 数量、主屏 ID 和进程 uid，错误码也返回观看端。
 
-释放虚拟屏时 macOS 可能将其中的窗口移回实体屏，因此普通断线时保留服务端运行，不要以重启服务端代替客户端重连。锁屏解锁沿用当前已登录控制台用户的原有流程，不支持开机登录或 FileVault。
+对端断开后会关闭虚拟屏并尝试恢复原主屏的显示模式及排列；macOS 可能将虚拟屏中的窗口移回实体屏。锁屏解锁沿用当前已登录控制台用户的原有流程，不支持开机登录或 FileVault。
 
 ### 构建、诊断与验证范围
 

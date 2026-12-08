@@ -1,5 +1,5 @@
 //! A dedicated main-queue process owns the virtual display, like the native
-//! Cindy helper. The listener retains it across viewer disconnections.
+//! Cindy helper. Each viewer connection owns it and releases it on disconnect.
 use anyhow::{Context, Result, ensure};
 use std::{
     io::{BufRead, BufReader, Write},
@@ -37,9 +37,6 @@ impl VirtualDesktop {
     pub(super) fn id(&self) -> Result<u32> {
         ensure!(self.id != 0, "The iPad virtual display is unavailable");
         Ok(self.id)
-    }
-    pub(super) fn is_running(&mut self) -> bool {
-        matches!(self.child.try_wait(), Ok(None))
     }
     pub(super) fn resize(&mut self, size: [u16; 3]) -> Result<()> {
         ensure!(self.child.try_wait()?.is_none(), "The virtual display owner exited; restart sharing");
