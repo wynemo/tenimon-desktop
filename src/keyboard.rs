@@ -1,6 +1,6 @@
 //! Preserve xterm modifiers for navigation/function keys and Alt+Control chords.
 
-/// YiTerm screen-control extension: preserve Win/Command on printable keys.
+/// Tenimon screen-control extension: preserve Win/Command on printable keys.
 /// A private CSI keeps older sharing peers from interpreting it as typed text.
 pub fn platform_key(key: &str, shift: bool, alt: bool, control: bool) -> Option<Vec<u8>> {
     let key = if key == "space" { " " } else { key };

@@ -1,4 +1,4 @@
-//! TLS transport for YiTerm screen sharing, with raw VT output and framed input.
+//! TLS transport for Tenimon screen sharing, with raw VT output and framed input.
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub mod host;
 pub mod pairing;
@@ -36,7 +36,7 @@ const HEARTBEAT: Duration = Duration::from_secs(5);
 const INPUT: u8 = 1;
 const RESIZE: u8 = 2;
 const PING: u8 = 3;
-const INPUT_QUEUE_FULL: &str = "YiTerm input queue full; disconnected";
+const INPUT_QUEUE_FULL: &str = "Tenimon input queue full; disconnected";
 
 pub const DESKTOP_RESOLUTIONS: [Option<[u16; 3]>; 6] = [
     None,
@@ -51,21 +51,21 @@ pub const DESKTOP_RESOLUTIONS: [Option<[u16; 3]>; 6] = [
 #[derive(Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, clap::Args)]
 #[serde(default)]
 pub struct ProxyOptions {
-    /// SOCKS5 proxy HOST:PORT or socks5://HOST:PORT for YiTerm screen viewing.
+    /// SOCKS5 proxy HOST:PORT or socks5://HOST:PORT for Tenimon screen viewing.
     #[arg(long = "share-socks5", default_value = "", requires = "share_connect")]
     pub address: String,
     /// Optional SOCKS5 username (must be supplied together with the password).
     #[arg(
         long = "share-socks5-user",
-        env = "YITERM_SOCKS5_USER",
+        env = "TENIMON_SOCKS5_USER",
         default_value = "",
         hide_env_values = true
     )]
     pub username: String,
-    /// Optional SOCKS5 password; prefer the YITERM_SOCKS5_PASSWORD environment variable.
+    /// Optional SOCKS5 password; prefer the TENIMON_SOCKS5_PASSWORD environment variable.
     #[arg(
         long = "share-socks5-password",
-        env = "YITERM_SOCKS5_PASSWORD",
+        env = "TENIMON_SOCKS5_PASSWORD",
         default_value = "",
         hide_env_values = true
     )]
@@ -146,11 +146,11 @@ fn parse_endpoint(address: &str) -> Result<ServerName<'static>> {
 
 fn data_dir() -> Result<PathBuf> {
     #[cfg(windows)]
-    let path = std::env::var_os("YITERM_SHARE_IDENTITY_DIR")
+    let path = std::env::var_os("TENIMON_SHARE_IDENTITY_DIR")
         .map(PathBuf::from)
-        .unwrap_or(yiterm::logging::config_path()?.with_file_name("direct-share"));
+        .unwrap_or(tenimon::logging::config_path()?.with_file_name("direct-share"));
     #[cfg(not(windows))]
-    let path = yiterm::logging::config_path()?.with_file_name("direct-share");
+    let path = tenimon::logging::config_path()?.with_file_name("direct-share");
     fs::create_dir_all(&path)?;
     Ok(path)
 }
@@ -183,7 +183,7 @@ fn load_profiles(path: &Path) -> Result<Vec<ConnectionProfile>> {
     match fs::read(path) {
         Ok(bytes) => {
             let entries: Vec<SavedConnection> =
-                serde_json::from_slice(&bytes).context("Cannot decode YiTerm saved connections")?;
+                serde_json::from_slice(&bytes).context("Cannot decode Tenimon saved connections")?;
             Ok(entries
                 .into_iter()
                 .map(|entry| match entry {
@@ -200,7 +200,7 @@ fn load_profiles(path: &Path) -> Result<Vec<ConnectionProfile>> {
                 .collect())
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(error) => Err(error).context("Cannot read YiTerm saved connections"),
+        Err(error) => Err(error).context("Cannot read Tenimon saved connections"),
     }
 }
 
@@ -329,7 +329,7 @@ impl ServerCertVerifier for ServerIdentity {
         _: &CertificateDer<'_>,
         _: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, Error> {
-        Err(Error::General("YiTerm requires TLS 1.3".into()))
+        Err(Error::General("Tenimon requires TLS 1.3".into()))
     }
 
     fn verify_tls13_signature(
@@ -393,7 +393,7 @@ impl Client {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
-        std::thread::Builder::new().name("yiterm-direct-share".into()).spawn(move || {
+        std::thread::Builder::new().name("tenimon-direct-share".into()).spawn(move || {
             let address = worker_address;
             runtime.block_on(async {
                 let result = tokio::select! {
@@ -405,10 +405,10 @@ impl Client {
                     result = connect(&address, &worker_proxy, rx, sizes, desktop_sizes, &output, virtual_display, clipboard_report) => result,
                 };
                 let message = match result {
-                    Ok(()) => "YiTerm sharing ended".to_owned(),
+                    Ok(()) => "Tenimon sharing ended".to_owned(),
                     Err(error) => {
-                        tracing::warn!(%address, error = %format!("{error:#}"), "YiTerm connection ended");
-                        format!("YiTerm direct connection: {error:#}")
+                        tracing::warn!(%address, error = %format!("{error:#}"), "Tenimon connection ended");
+                        format!("Tenimon direct connection: {error:#}")
                     }
                 };
                 let message: String = message.chars().filter(|c| !c.is_control()).collect();
@@ -496,7 +496,7 @@ impl Write for Client {
         if self.stop.is_none() {
             return Err(io::Error::new(
                 io::ErrorKind::BrokenPipe,
-                "YiTerm connection closed",
+                "Tenimon connection closed",
             ));
         }
         match self.input.try_send(Zeroizing::new(bytes[..n].to_vec())) {
@@ -507,7 +507,7 @@ impl Write for Client {
             }
             Err(mpsc::error::TrySendError::Closed(_)) => Err(io::Error::new(
                 io::ErrorKind::BrokenPipe,
-                "YiTerm connection closed",
+                "Tenimon connection closed",
             )),
         }
     }
@@ -555,15 +555,15 @@ async fn connect(
             .context("TLS handshake failed")
     })
     .await
-    .context("YiTerm connection timed out")??;
+    .context("Tenimon connection timed out")??;
     let connection = tls.get_ref().1;
     let certificate = connection.peer_certificates().and_then(|certs| certs.first()).map(|cert| cert.as_ref().to_vec()).context("Missing host certificate")?;
     ensure!(
         connection.alpn_protocol() == Some(ALPN),
-        "YiTerm protocol mismatch; update both the viewer and sharing process"
+        "Tenimon protocol mismatch; update both the viewer and sharing process"
     );
     if let Err(error) = remember_address(&directory, address, proxy, virtual_display) {
-        tracing::warn!(%error, "Cannot save YiTerm connection history");
+        tracing::warn!(%error, "Cannot save Tenimon connection history");
     }
 
     let (remote_mac, clipboard) = {
@@ -590,7 +590,7 @@ async fn connect(
         } else { None };
         (header[0] == 1, clipboard)
     };
-    tracing::info!(protocol = "yiterm-screen/4", virtual_display, clipboard = clipboard.is_some(), "YiTerm viewer connected");
+    tracing::info!(protocol = "yiterm-screen/4", virtual_display, clipboard = clipboard.is_some(), "Tenimon viewer connected");
     let (mut reader, mut writer) = tokio::io::split(tls);
     let receive = async {
         loop {

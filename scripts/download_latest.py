@@ -117,7 +117,7 @@ def main():
     branch = args.branch or api.json("")["default_branch"]
     args.output.mkdir(parents=True, exist_ok=True)
     # Stage and validate every requested platform before replacing existing files.
-    with tempfile.TemporaryDirectory(prefix=".yiterm-download-", dir=args.output) as staging:
+    with tempfile.TemporaryDirectory(prefix=".tenimon-download-", dir=args.output) as staging:
         filenames = []
         for platform in platforms:
             run, artifact = latest_artifact(api, branch, platform)

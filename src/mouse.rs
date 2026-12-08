@@ -85,7 +85,7 @@ impl From<TermMode> for Protocol {
 }
 
 impl MouseModes {
-    /// YiTerm capture hosts set DEC mode 9006 when frames include the system pointer.
+    /// Tenimon capture hosts set DEC mode 9006 when frames include the system pointer.
     pub fn framebuffer_cursor(&self) -> bool {
         self.requests.framebuffer_cursor
     }

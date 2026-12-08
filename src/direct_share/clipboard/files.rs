@@ -178,7 +178,7 @@ pub struct Staged {
 pub fn unpack(bundle: &[u8]) -> Result<Staged> {
     let (entries, mut body) = parse(bundle)?;
     let directory = tempfile::Builder::new()
-        .prefix("yiterm-clipboard-")
+        .prefix("tenimon-clipboard-")
         .tempdir()?;
     let mut roots = Vec::new();
     for entry in entries {

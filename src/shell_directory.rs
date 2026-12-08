@@ -14,7 +14,7 @@ pub fn powershell_init(token: &str) -> String {
     // inline command if another caller is added later.
     assert!(uuid::Uuid::parse_str(token).is_ok());
     include_str!("../assets/shell-integration/powershell.ps1")
-        .replace("__YITERM_DIRECTORY_TOKEN__", token)
+        .replace("__TENIMON_DIRECTORY_TOKEN__", token)
 }
 
 #[derive(Clone, Copy, Default)]

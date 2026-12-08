@@ -7,16 +7,16 @@ fn capture_command(o: &Options, virtual_display: Option<u32>) -> Result<CommandB
     // portable-pty connects stderr and stdout to the same PTY. Native macOS
     // diagnostics can otherwise land in the middle of a Kitty Base64 chunk.
     // Redirect before exec so even framework startup messages stay off-wire.
-    let directory = std::env::var_os("YITERM_LOG_DIRECTORY")
+    let directory = std::env::var_os("TENIMON_LOG_DIRECTORY")
         .map(std::path::PathBuf::from)
         .map(Ok)
         .unwrap_or_else(crate::logging::default_directory)?;
     std::fs::create_dir_all(&directory)?;
     let diagnostics = crate::logging::current_log_path(&directory);
     let mut command = CommandBuilder::new("/bin/sh");
-    command.args(["-c", "exec \"$@\" 2>>\"$YITERM_CAPTURE_STDERR\"", "yiterm-capture"]);
+    command.args(["-c", "exec \"$@\" 2>>\"$TENIMON_CAPTURE_STDERR\"", "tenimon-capture"]);
     command.arg(std::env::current_exe()?);
-    command.env("YITERM_CAPTURE_STDERR", diagnostics);
+    command.env("TENIMON_CAPTURE_STDERR", diagnostics);
     command.arg("--share-screen");
     for (flag, value) in [
         ("--share-display", o.share_display),
@@ -30,7 +30,7 @@ fn capture_command(o: &Options, virtual_display: Option<u32>) -> Result<CommandB
     }
     if let Some(id) = virtual_display {
         command.args(["--share-display", &id.to_string()]);
-        command.env("YITERM_VIRTUAL_DISPLAY_ID", id.to_string());
+        command.env("TENIMON_VIRTUAL_DISPLAY_ID", id.to_string());
     }
     if let Some(quality) = &o.share_quality {
         command.args(["--share-quality", quality]);
@@ -133,7 +133,7 @@ pub(super) async fn unlock(
     desktop_size: &mut [u16; 3],
     mut stop: Stop<'_, impl std::future::Future<Output = ()>>,
 ) -> Result<()> {
-    if !yiterm::screen_share::unlock::locked() { return Ok(()); }
+    if !tenimon::screen_share::unlock::locked() { return Ok(()); }
     ensure!(!options.share_read_only, "Mac is locked; unlock it locally before read-only sharing");
     let pair = native_pty_system().openpty(size)?;
     let fd = pair.master.as_raw_fd().context("Cannot open unlock PTY")?;
@@ -185,7 +185,7 @@ pub(super) async fn unlock(
                 }
             }).await??;
             if !status.success() {
-                if let Some(failure) = yiterm::screen_share::unlock::PreparationFailure::from_exit_code(status.exit_code()) {
+                if let Some(failure) = tenimon::screen_share::unlock::PreparationFailure::from_exit_code(status.exit_code()) {
                     anyhow::bail!("Mac unlock failed; no virtual display was created: {failure}");
                 }
                 anyhow::bail!("Mac unlock failed; no virtual display was created (unlock process exit code {})", status.exit_code());
@@ -218,7 +218,7 @@ pub(super) async fn session(
     let fd = AsyncFd::new(fd)?;
     let child = pair.slave.spawn_command(capture_command(options, desktop.as_ref().map(|d| d.id()).transpose()?)?)?;
     drop(pair.slave);
-    eprintln!("YiTerm viewer connected.");
+    eprintln!("Tenimon viewer connected.");
     let compressed = transport::negotiated(&stream);
     let (mut reader, mut writer) = tokio::io::split(stream);
     timeout(IO_TIMEOUT, transport::write(&mut writer, compressed, telemetry::CAPABILITY)).await??;

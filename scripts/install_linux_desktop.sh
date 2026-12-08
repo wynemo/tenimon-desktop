@@ -56,7 +56,7 @@ Exec="$(escape_exec "$directory/tenimon")"
 Icon=$(escape_value "$directory/tenimon.png")
 Terminal=false
 Categories=System;TerminalEmulator;
-StartupWMClass=yiterm
+StartupWMClass=tenimon
 EOF
 chmod 644 -- "$temporary"
 mv -f -- "$temporary" "$applications/tenimon.desktop"

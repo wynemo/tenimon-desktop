@@ -54,7 +54,7 @@ pub async fn request<S: AsyncRead + AsyncWrite + Unpin>(
 }
 
 fn valid_remote_path(path: &str) -> bool {
-    path.strip_prefix("/tmp/yiterm-drop-")
+    path.strip_prefix("/tmp/tenimon-drop-")
         .and_then(|s| s.strip_suffix(".png"))
         .is_some_and(|s| uuid::Uuid::parse_str(s).is_ok())
 }
@@ -155,7 +155,7 @@ pub async fn serve_one<S: AsyncRead + AsyncWrite + Unpin>(
             return Ok(());
         }
     };
-    let path = format!("/tmp/yiterm-drop-{}.png", uuid::Uuid::new_v4());
+    let path = format!("/tmp/tenimon-drop-{}.png", uuid::Uuid::new_v4());
     let mut cancelled = [0; 1];
     let mut created = false;
     let result = tokio::select! {

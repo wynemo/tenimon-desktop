@@ -5,7 +5,7 @@ use rustls::{
     pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer},
 };
 use tokio::net::TcpListener;
-use yiterm::screen_share::Options;
+use tenimon::screen_share::Options;
 
 #[cfg(target_os = "macos")]
 #[path = "host/macos.rs"]
@@ -29,7 +29,7 @@ type Stop<'a, F> = std::pin::Pin<&'a mut F>;
 pub fn run(address: SocketAddr, options: &Options) -> Result<()> {
     #[cfg(windows)]
     {
-        use yiterm::screen_share::windows::{prepare, privilege};
+        use tenimon::screen_share::windows::{prepare, privilege};
         if privilege::elevated()? && !privilege::effective_system() {
             let process = privilege::launch(std::env::args_os().skip(1).collect(), data_dir()?)?;
             // The replacement owns its console and Ctrl+C handler.
@@ -39,7 +39,7 @@ pub fn run(address: SocketAddr, options: &Options) -> Result<()> {
         prepare()?;
     }
     #[cfg(target_os = "linux")]
-    yiterm::screen_share::linux::require_desktop(options)?;
+    tenimon::screen_share::linux::require_desktop(options)?;
     runtime()?.block_on(async {
         #[cfg(unix)]
         let stopped = {
@@ -60,7 +60,7 @@ pub fn run(address: SocketAddr, options: &Options) -> Result<()> {
         };
         let listener = bind(address)?;
         eprintln!(
-            "YiTerm sharing on {}. Press Ctrl+C to stop.",
+            "Tenimon sharing on {}. Press Ctrl+C to stop.",
             listener.local_addr()?
         );
         listen(listener, config()?, options, stopped).await
@@ -74,14 +74,14 @@ pub struct Host {
     stop: Option<oneshot::Sender<()>>,
     worker: Option<std::thread::JoinHandle<()>>,
     #[cfg(windows)]
-    process: Option<yiterm::screen_share::windows::privilege::SharingProcess>,
+    process: Option<tenimon::screen_share::windows::privilege::SharingProcess>,
 }
 
 impl Host {
     pub fn start(address: SocketAddr, options: Options, use_tailcat: bool) -> Result<Self> {
         #[cfg(windows)]
         {
-            use yiterm::screen_share::windows::{privilege, require_user_desktop};
+            use tenimon::screen_share::windows::{privilege, require_user_desktop};
             if privilege::elevated()? && !privilege::effective_system() {
                 // Resolve an ephemeral port before handing the listener to the child.
                 let socket = std::net::TcpListener::bind(address)?;
@@ -132,7 +132,7 @@ impl Host {
             require_user_desktop()?;
         }
         #[cfg(target_os = "linux")]
-        yiterm::screen_share::linux::require_desktop(&options)?;
+        tenimon::screen_share::linux::require_desktop(&options)?;
         let config = config()?;
         let runtime = runtime()?;
         let listener = {
@@ -142,13 +142,13 @@ impl Host {
         let address = listener.local_addr()?;
         let (stop, stopped) = oneshot::channel();
         let worker = std::thread::Builder::new()
-            .name("yiterm-share-host".into())
+            .name("tenimon-share-host".into())
             .spawn(move || {
                 let result = runtime.block_on(listen(listener, config, &options, async {
                     let _ = stopped.await;
                 }));
                 if let Err(error) = result {
-                    tracing::warn!(%error, "YiTerm sharing listener stopped");
+                    tracing::warn!(%error, "Tenimon sharing listener stopped");
                 }
                 super::super::wake_ui();
             })?;
@@ -223,7 +223,7 @@ async fn listen(
             return Ok(());
         }
         if let Err(error) = result {
-            eprintln!("YiTerm connection from {peer} ended: {error:#}");
+            eprintln!("Tenimon connection from {peer} ended: {error:#}");
         }
     }
 }
@@ -244,18 +244,18 @@ fn config() -> Result<ServerConfig> {
         if save_once(&path, &bytes)? {
             bytes
         } else {
-            load()?.context("Missing YiTerm host identity")?
+            load()?.context("Missing Tenimon host identity")?
         }
     };
     let header: [u8; 2] = saved
         .get(..2)
-        .context("Invalid YiTerm host identity")?
+        .context("Invalid Tenimon host identity")?
         .try_into()?;
     let boundary = 2 + usize::from(u16::from_be_bytes(header));
     let cert = saved
         .get(2..boundary)
-        .context("Invalid YiTerm host certificate")?;
-    let key = saved.get(boundary..).context("Invalid YiTerm host key")?;
+        .context("Invalid Tenimon host certificate")?;
+    let key = saved.get(boundary..).context("Invalid Tenimon host key")?;
     let mut config =
         ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
             .with_protocol_versions(&[&rustls::version::TLS13])?
@@ -274,7 +274,7 @@ async fn read_size(reader: &mut (impl AsyncReadExt + Unpin)) -> Result<PtySize> 
     let rows = reader.read_u16().await?;
     let pixel_width = reader.read_u16().await?;
     let pixel_height = reader.read_u16().await?;
-    ensure!(cols > 0 && rows > 0, "Invalid YiTerm terminal size");
+    ensure!(cols > 0 && rows > 0, "Invalid Tenimon terminal size");
     Ok(PtySize {
         cols,
         rows,
@@ -299,16 +299,16 @@ async fn serve(
     let setup = async {
         let mut stream = acceptor.accept(socket).await?;
         let protocol = stream.get_ref().1.alpn_protocol();
-        ensure!(protocol == Some(ALPN), "YiTerm protocol mismatch; update both endpoints");
+        ensure!(protocol == Some(ALPN), "Tenimon protocol mismatch; update both endpoints");
         let mode = stream.read_u8().await?;
-        ensure!(mode <= 1, "Invalid YiTerm display mode");
+        ensure!(mode <= 1, "Invalid Tenimon display mode");
         let desktop = mode == 1;
         ensure!(!desktop || cfg!(target_os = "macos"), "Virtual desktop requires macOS");
         ensure!(!desktop || (options.share_window.is_none() && options.share_display.is_none()),
                 "Tenimon virtual desktop requires sharing without --share-window or --share-display");
         ensure!(
             stream.read_u8().await? == RESIZE,
-            "Missing initial YiTerm terminal size"
+            "Missing initial Tenimon terminal size"
         );
         let size = read_size(&mut stream).await?;
         let desktop_size = if desktop {
@@ -322,7 +322,7 @@ async fn serve(
         result = timeout(IO_TIMEOUT, setup) => result??,
     };
     let enabled = !options.share_read_only && cfg!(any(target_os = "macos", windows));
-    tracing::info!(protocol = "yiterm-screen/4", virtual_display = desktop_size.is_some(), clipboard = enabled, "YiTerm sharing connected");
+    tracing::info!(protocol = "yiterm-screen/4", virtual_display = desktop_size.is_some(), clipboard = enabled, "Tenimon sharing connected");
     let mut token = [0; 32];
     {
         token[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
@@ -366,7 +366,7 @@ async fn serve(
             Ok::<_, anyhow::Error>(())
         }.await;
         if let Err(error) = prepared {
-            let message = format!("\r\nYiTerm virtual desktop: {error:#}\r\n");
+            let message = format!("\r\nTenimon virtual desktop: {error:#}\r\n");
             let _ = timeout(IO_TIMEOUT, transport::write(&mut stream, compressed, message.as_bytes())).await;
             let _ = timeout(IO_TIMEOUT, stream.shutdown()).await;
             return Err(error);
@@ -382,7 +382,7 @@ async fn serve(
     };
     #[cfg(target_os = "macos")]
     drop(desktop);
-    eprintln!("YiTerm viewer disconnected.");
+    eprintln!("Tenimon viewer disconnected.");
     result
 }
 
@@ -418,7 +418,7 @@ async fn receive_with_desktop(
             Ok(INPUT) => {
                 timeout(IO_TIMEOUT, async {
                     let n = usize::from(reader.read_u16().await?);
-                    ensure!((1..=MAX_INPUT).contains(&n), "Invalid YiTerm input length");
+                    ensure!((1..=MAX_INPUT).contains(&n), "Invalid Tenimon input length");
                     reader.read_exact(&mut buffer[..n]).await?;
                     input(&buffer[..n]).await?;
                     buffer[..n].zeroize();
@@ -430,7 +430,7 @@ async fn receive_with_desktop(
             Ok(PING) => {}
             Ok(5) => probe(timeout(IO_TIMEOUT, reader.read_u64()).await??),
             Ok(DESKTOP_SIZE) => desktop(timeout(IO_TIMEOUT, read_desktop_size(reader)).await??)?,
-            Ok(_) => anyhow::bail!("Unknown YiTerm input frame"),
+            Ok(_) => anyhow::bail!("Unknown Tenimon input frame"),
             Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Ok(()),
             Err(error) => return Err(error.into()),
         }

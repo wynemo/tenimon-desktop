@@ -72,10 +72,12 @@ pub async fn connect_via_proxycommand(
     };
     command
         // A nested `ssh -W` in the ProxyCommand may resolve to this app's own
-        // ssh shim; YITERM_* env is inherited, so that call simply defers to
+        // ssh shim; TENIMON_* env is inherited, so that call simply defers to
         // the real OpenSSH instead of recursing into the frontend.
         .env_remove("YITERM_REAL_SSH")
+        .env_remove("TENIMON_REAL_SSH")
         .env_remove("YITERM_SSH_DIRECTORY")
+        .env_remove("TENIMON_SSH_DIRECTORY")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
@@ -109,7 +111,9 @@ pub(crate) async fn connect_proxyjump(
     command
         .args(proxyjump_args(&config.host, config.port, proxy_jump))
         .env_remove("YITERM_REAL_SSH")
+        .env_remove("TENIMON_REAL_SSH")
         .env_remove("YITERM_SSH_DIRECTORY")
+        .env_remove("TENIMON_SSH_DIRECTORY")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
@@ -292,7 +296,7 @@ fn integration_name(directory: &std::path::Path) -> Result<&str> {
         .and_then(|s| s.to_str())
         .context("Invalid SSH integration directory")?;
     anyhow::ensure!(
-        name.starts_with("yiterm-") && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'),
+        name.starts_with("tenimon-") && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'),
         "Invalid SSH integration directory"
     );
     Ok(name)

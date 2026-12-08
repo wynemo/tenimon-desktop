@@ -8,16 +8,16 @@ use std::{
 };
 use zeroize::{Zeroize, Zeroizing};
 unsafe extern "C" {
-    fn yiterm_capture_locked() -> i32;
-    fn yiterm_capture_unlock_ready() -> i32;
-    fn yiterm_capture_unlock(
+    fn tenimon_capture_locked() -> i32;
+    fn tenimon_capture_unlock_ready() -> i32;
+    fn tenimon_capture_unlock(
         bytes: *const u8,
         len: usize,
         cancelled: Option<extern "C" fn() -> i32>,
     ) -> i32;
 }
 pub fn locked() -> bool {
-    unsafe { yiterm_capture_locked() == 1 }
+    unsafe { tenimon_capture_locked() == 1 }
 }
 extern "C" fn cancelled() -> i32 {
     i32::from(super::macos::STOP.load(Ordering::Relaxed))
@@ -85,8 +85,8 @@ impl PreparationFailure {
 impl std::fmt::Display for PreparationFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self.0 {
-            20 => "Cannot unlock this session: run YiTerm as the current logged-in console user, without sudo. No password collected",
-            21 => "Cannot unlock this session: Accessibility permission is missing for YiTerm or its launching terminal/SSH service. No password collected",
+            20 => "Cannot unlock this session: run Tenimon as the current logged-in console user, without sudo. No password collected",
+            21 => "Cannot unlock this session: Accessibility permission is missing for Tenimon or its launching terminal/SSH service. No password collected",
             _ => "Cannot unlock this session: could not recognize the Apple loginwindow secure password field after waking and revealing the lock screen. No password collected",
         })
     }
@@ -101,7 +101,7 @@ pub fn submit_once(read_only: bool) -> Result<()> {
         !read_only,
         "Mac is locked; read-only sharing does not collect an unlock password"
     );
-    let readiness = unsafe { yiterm_capture_unlock_ready() };
+    let readiness = unsafe { tenimon_capture_unlock_ready() };
     if readiness < 0 {
         return Err(PreparationFailure(match readiness {
             -3 => 20,
@@ -192,7 +192,7 @@ pub fn submit_once(read_only: bool) -> Result<()> {
         !password.is_empty() && std::str::from_utf8(&password).is_ok(),
         "Unlock password must be nonempty UTF-8"
     );
-    match unsafe { yiterm_capture_unlock(password.as_ptr(), password.len(), Some(cancelled)) } {
+    match unsafe { tenimon_capture_unlock(password.as_ptr(), password.len(), Some(cancelled)) } {
         0 => Ok(()),
         1 => bail!("Mac is still locked after waiting 30 seconds. This does not confirm an incorrect password. Check the Mac login screen; password submitted once, no automatic retry"),
         2 => bail!("Mac loginwindow did not confirm the submit action and the session is still locked after 30 seconds. Check the Mac login screen; no automatic retry"),

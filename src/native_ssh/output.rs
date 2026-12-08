@@ -82,7 +82,7 @@ impl Output {
                             self.pending.clear();
                         } else {
                             self.pending.extend_from_slice(b"\x1b\\");
-                            tracing::debug!(target: "yiterm::graphics", bytes = self.pending.len(),
+                            tracing::debug!(target: "tenimon::graphics", bytes = self.pending.len(),
                                 "Forward complete SSH APC to ConPTY");
                             parts.push(std::mem::take(&mut self.pending));
                         }

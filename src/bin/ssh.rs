@@ -1,7 +1,7 @@
-//! Dedicated console entry point for YiTerm's Windows SSH client.
+//! Dedicated console entry point for Tenimon's Windows SSH client.
 #[cfg(windows)]
 fn main() -> anyhow::Result<()> {
-    yiterm::ssh::run_wrapper()
+    tenimon::ssh::run_wrapper()
 }
 
 // Unix retains its existing OpenSSH exec integration.

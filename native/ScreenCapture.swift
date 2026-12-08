@@ -4,7 +4,7 @@ import ScreenCaptureKit
 import CoreMedia
 import CoreVideo
 
-// Linked into YiTerm itself. Capture and encoding share one process/TCC identity.
+// Linked into Tenimon itself. Capture and encoding share one process/TCC identity.
 public typealias FrameCallback = @convention(c) (UnsafePointer<UInt8>?, Int, Int32, Int32, UnsafePointer<CChar>?, UnsafeMutableRawPointer?) -> Void
 var frameCallback: FrameCallback?
 var callbackContext: UnsafeMutableRawPointer?
@@ -30,7 +30,7 @@ func fullDisplayFilter(_ display: SCDisplay) -> SCContentFilter {
 
 @available(macOS 13.0, *)
 final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
-    let queue = DispatchQueue(label: "yiterm.capture")
+    let queue = DispatchQueue(label: "tenimon.capture")
     let virtualDesktopCapture = VirtualDesktopCapture()
     var isVirtualDisplay = false
     var stream: SCStream?
@@ -169,7 +169,7 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
         try stream.addStreamOutput(capture, type: .screen, sampleHandlerQueue: capture.queue)
         try await stream.startCapture()
         if let virtualID {
-            let message = "YiTerm: capturing virtual display id=\(virtualID) mirror-source=\(CGDisplayMirrorsDisplay(virtualID)) pixels=\(config.width)x\(config.height)\n"
+            let message = "Tenimon: capturing virtual display id=\(virtualID) mirror-source=\(CGDisplayMirrorsDisplay(virtualID)) pixels=\(config.width)x\(config.height)\n"
             FileHandle.standardError.write(Data(message.utf8))
         }
         if Task.isCancelled { try? await stream.stopCapture(); return }
@@ -239,7 +239,7 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
         if ns.domain == "com.apple.ScreenCaptureKit.SCStreamErrorDomain" && ns.code == -3801 {
             let env = ProcessInfo.processInfo.environment
             if env["SSH_CONNECTION"] != nil || env["SSH_CLIENT"] != nil {
-                message += "\nStarted over SSH: macOS can attribute this request to /usr/libexec/sshd-keygen-wrapper instead of yiterm. In System Settings > Privacy & Security > Screen & System Audio Recording, add and allow /usr/libexec/sshd-keygen-wrapper, then reconnect SSH. Granting yiterm alone does not authorize the SSH responsible process. Full Disk Access is a different permission and does not grant screen recording."
+                message += "\nStarted over SSH: macOS can attribute this request to /usr/libexec/sshd-keygen-wrapper instead of tenimon. In System Settings > Privacy & Security > Screen & System Audio Recording, add and allow /usr/libexec/sshd-keygen-wrapper, then reconnect SSH. Granting tenimon alone does not authorize the SSH responsible process. Full Disk Access is a different permission and does not grant screen recording."
             } else {
                 message += "\nScreen Recording was denied for this launch context. Executable: \(Bundle.main.executablePath ?? CommandLine.arguments[0]). Authorize this executable or the terminal application responsible for launching it in System Settings > Privacy & Security > Screen Recording, then restart it."
             }
@@ -254,7 +254,7 @@ var stopping = false
 
 // Rust calls this on the process main thread; AppKit services ScreenCaptureKit
 // while a Rust worker encodes frames and writes the terminal byte stream.
-@_cdecl("yiterm_capture_run")
+@_cdecl("tenimon_capture_run")
 public func runCapture(_ argc: Int32, _ argv: UnsafePointer<UnsafePointer<CChar>?>,
                        _ callback: FrameCallback?, _ context: UnsafeMutableRawPointer?) -> Int32 {
     captureArguments = (0..<Int(argc)).compactMap { argv[$0].map { String(cString: $0) } }
@@ -272,7 +272,7 @@ public func runCapture(_ argc: Int32, _ argv: UnsafePointer<UnsafePointer<CChar>
     return captureFailed ? 1 : 0
 }
 
-@_cdecl("yiterm_capture_stop")
+@_cdecl("tenimon_capture_stop")
 public func stopCapture() {
     DispatchQueue.main.async {
         guard !stopping else { return }
@@ -323,7 +323,7 @@ func releasePointer(_ capture: Capture) {
 private let pointerLock=NSLock()
 private var pendingPointer:(Double,Double,Int32,Int32)?
 private var pointerScheduled=false
-@_cdecl("yiterm_capture_pointer")
+@_cdecl("tenimon_capture_pointer")
 public func pointerCapture(_ x:Double,_ y:Double,_ button:Int32,_ phase:Int32,_ modifiers:Int32) {
     guard x.isFinite,y.isFinite,(0...4).contains(phase) else { return }
     if phase == 0 {
@@ -499,7 +499,7 @@ func postText(_ text: String, _ flags: CGEventFlags = []) {
         offset = end
     }
 }
-@_cdecl("yiterm_capture_text")
+@_cdecl("tenimon_capture_text")
 public func textCapture(_ bytes: UnsafePointer<UInt8>, _ length: Int) {
     guard length > 0, length <= 65536, let text = String(bytes: UnsafeBufferPointer(start: bytes, count: length), encoding: .utf8) else { return }
     DispatchQueue.main.async {
@@ -507,7 +507,7 @@ public func textCapture(_ bytes: UnsafePointer<UInt8>, _ length: Int) {
         postText(text)
     }
 }
-@_cdecl("yiterm_capture_key")
+@_cdecl("tenimon_capture_key")
 public func keyCapture(_ code: UInt32, _ modifiers: UInt32) {
     guard modifiers <= 15 else { return }
     DispatchQueue.main.async {

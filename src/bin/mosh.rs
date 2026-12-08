@@ -1,7 +1,7 @@
-//! Dedicated console entry point for YiTerm's native Windows Mosh client.
+//! Dedicated console entry point for Tenimon's native Windows Mosh client.
 #[cfg(windows)]
 fn main() -> anyhow::Result<()> {
-    yiterm::ssh::run_mosh_wrapper()
+    tenimon::ssh::run_mosh_wrapper()
 }
 
 #[cfg(not(windows))]

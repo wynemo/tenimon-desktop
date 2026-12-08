@@ -36,7 +36,7 @@ def main() -> None:
         return ctypes.string_at(pointer, size)
 
     try:
-        source = (Path(__file__).resolve().parents[1] / "assets/icons/yiterm.ico").read_bytes()
+        source = (Path(__file__).resolve().parents[1] / "assets/icons/tenimon.ico").read_bytes()
         group = resource(1, 14)  # GPUI loads RT_GROUP_ICON ID 1.
         count = struct.unpack_from("<H", source, 4)[0]
         assert group[:6] == source[:6], "Icon group header does not match"
@@ -45,7 +45,7 @@ def main() -> None:
             embedded = struct.unpack_from("<BBBBHHIH", group, 6 + 14 * index)
             assert original[:7] == embedded[:7], "Icon dimensions or format do not match"
             assert resource(embedded[7], 3) == source[original[7]:original[7] + original[6]], "Icon image does not match"
-        print(f"Verified {count} YiTerm icon images in {sys.argv[1]}")
+        print(f"Verified {count} Tenimon icon images in {sys.argv[1]}")
     finally:
         kernel.FreeLibrary(module)
 

@@ -22,7 +22,7 @@ jobs:
     name: ${{ matrix.platform }} build
     runs-on: ${{ matrix.runner }}
     env:
-      YITERM_BUILD_REV: ${{ github.sha }}
+      TENIMON_BUILD_REV: ${{ github.sha }}
       CARGO_INCREMENTAL: "0"
     timeout-minutes: 30
     outputs:
@@ -123,7 +123,7 @@ jobs:
 
       - name: Build release
         env:
-          YITERM_BUILD_REV: ${{ github.sha }}
+          TENIMON_BUILD_REV: ${{ github.sha }}
           # A successful build populated all dependencies for this exact key.
           CARGO_NET_OFFLINE: ${{ steps.release-cache.outputs.cache-hit == 'true' }}
         run: cargo build --locked --release --bins --target ${{ matrix.target }}
@@ -173,7 +173,7 @@ jobs:
         id: linux-cache
         with:
           path: |
-            ~/.cache/yiterm-linux
+            ~/.cache/tenimon-linux
             target/x86_64-unknown-linux-gnu
             target/release
           key: linux-centos7-rust-1.99.1-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'scripts/build_linux.sh') }}
@@ -191,15 +191,15 @@ jobs:
       - name: Build and package in CentOS 7 userspace
         id: package
         env:
-          YITERM_BUILD_REV: ${{ github.sha }}
+          TENIMON_BUILD_REV: ${{ github.sha }}
         run: |
-          mkdir -p "$HOME/.cache/yiterm-linux"
+          mkdir -p "$HOME/.cache/tenimon-linux"
           docker run --rm \
             -v "$GITHUB_WORKSPACE:/work" \
-            -v "$HOME/.cache/yiterm-linux:/ci-cache" \
+            -v "$HOME/.cache/tenimon-linux:/ci-cache" \
             -v "$GITHUB_OUTPUT:/github-output" \
             -e GITHUB_OUTPUT=/github-output \
-            -e YITERM_BUILD_REV \
+            -e TENIMON_BUILD_REV \
             -e CARGO_HOME=/ci-cache/cargo \
             -e RUSTUP_HOME=/ci-cache/rustup \
             -e RUST_TOOLCHAIN=1.99.1 \
@@ -209,13 +209,13 @@ jobs:
 
       - name: Restore runner ownership
         if: always()
-        run: sudo chown -R "$(id -u):$(id -g)" target "$HOME/.cache/yiterm-linux"
+        run: sudo chown -R "$(id -u):$(id -g)" target "$HOME/.cache/tenimon-linux"
 
       - uses: actions/cache/save@v4
         if: always() && steps.linux-cache.outputs.cache-hit != 'true'
         with:
           path: |
-            ~/.cache/yiterm-linux
+            ~/.cache/tenimon-linux
             target/x86_64-unknown-linux-gnu
             target/release
           key: ${{ steps.linux-cache.outputs.cache-primary-key }}

@@ -48,7 +48,7 @@ impl Backend for Native {
     fn available(&self) -> bool {
         #[cfg(target_os = "macos")]
         {
-            unsafe { yiterm_capture_locked() == 0 }
+            unsafe { tenimon_capture_locked() == 0 }
         }
         #[cfg(target_os = "linux")]
         {
@@ -56,7 +56,7 @@ impl Backend for Native {
         }
         #[cfg(target_os = "windows")]
         {
-            yiterm::screen_share::windows::current_desktop_name()
+            tenimon::screen_share::windows::current_desktop_name()
                 .is_some_and(|name| name.eq_ignore_ascii_case("Default"))
         }
     }
@@ -68,9 +68,9 @@ impl Backend for Native {
         #[cfg(target_os = "macos")]
         unsafe {
             unsafe extern "C" {
-                fn yiterm_clipboard_version() -> u64;
+                fn tenimon_clipboard_version() -> u64;
             }
-            yiterm_clipboard_version()
+            tenimon_clipboard_version()
         }
         #[cfg(target_os = "windows")]
         unsafe {
@@ -273,5 +273,5 @@ fn decode(bytes: &[u8]) -> Result<ImageData<'static>> {
 
 #[cfg(target_os = "macos")]
 unsafe extern "C" {
-    fn yiterm_capture_locked() -> i32;
+    fn tenimon_capture_locked() -> i32;
 }

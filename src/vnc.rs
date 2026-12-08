@@ -45,7 +45,7 @@ impl VncBridge {
             .enable_all()
             .build()?;
         let worker = thread::Builder::new()
-            .name("yiterm-vnc".into())
+            .name("tenimon-vnc".into())
             .spawn(move || {
                 runtime.block_on(async move {
                     let app = Router::new()

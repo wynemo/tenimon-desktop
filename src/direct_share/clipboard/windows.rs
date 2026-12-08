@@ -31,7 +31,7 @@ impl Writer {
         let (ready, initialized) = mpsc::sync_channel(1);
         let (requests, incoming) = mpsc::sync_channel::<Request>(1);
         std::thread::Builder::new()
-            .name("yiterm-clipboard-owner".into())
+            .name("tenimon-clipboard-owner".into())
             .spawn(move || unsafe {
                 let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
                 let window = CreateWindowExW(
@@ -124,7 +124,7 @@ fn write_files(window: isize, request: &Request) -> Result<Option<u64>> {
         .context("opening Windows file clipboard with an owner window")?;
     if !request.valid.load(Ordering::Acquire)
         || !request.active.load(Ordering::Acquire)
-        || !yiterm::screen_share::windows::current_desktop_name()
+        || !tenimon::screen_share::windows::current_desktop_name()
             .is_some_and(|name| name.eq_ignore_ascii_case("Default"))
         || u64::from(unsafe { GetClipboardSequenceNumber() }) != request.expected
     {

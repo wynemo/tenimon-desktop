@@ -155,7 +155,7 @@ impl Drop for SocksTunnel {
         let pipe_name = self.pipe_name.clone();
         let expected_pid = self.expected_pid;
         let _ = thread::Builder::new()
-            .name("yiterm-socks-stop".into())
+            .name("tenimon-socks-stop".into())
             .spawn(move || {
                 let result = (|| -> Result<()> {
                     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -318,7 +318,7 @@ impl ClipboardRequests {
         let (shutdown, shutdown_receiver) = tokio::sync::watch::channel(false);
         let worker_ready = ready_sender.clone();
         let worker = thread::Builder::new()
-            .name("yiterm-osc52-pipe".into())
+            .name("tenimon-osc52-pipe".into())
             .spawn(move || {
                 let runtime = match tokio::runtime::Builder::new_current_thread()
                     .enable_io()
@@ -518,7 +518,7 @@ impl TerminalBridge {
             match ClientOptions::new().open(format!("{name}-terminal")) {
                 Ok(pipe)=>break pipe,
                 Err(error) if matches!(error.raw_os_error(),Some(2|231)) && Instant::now()<deadline=>tokio::time::sleep(Duration::from_millis(10)).await,
-                Err(error)=>return Err(error).context("Cannot connect direct SSH terminal pipe; update the complete YiTerm Windows release"),
+                Err(error)=>return Err(error).context("Cannot connect direct SSH terminal pipe; update the complete Tenimon Windows release"),
             }
         };
         Ok(Self { pipe })
@@ -570,7 +570,7 @@ async fn forward_osc52_request(pipe_name: &str, bytes: &[u8]) -> Result<()> {
             {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
-            Err(error) => return Err(error).context("connecting to YiTerm OSC 52 pipe"),
+            Err(error) => return Err(error).context("connecting to Tenimon OSC 52 pipe"),
         }
     };
 
@@ -580,11 +580,11 @@ async fn forward_osc52_request(pipe_name: &str, bytes: &[u8]) -> Result<()> {
         pipe.flush().await?;
         match pipe.read_u8().await? {
             0 => Ok(()),
-            status => anyhow::bail!("YiTerm rejected OSC 52 pipe request with status {status}"),
+            status => anyhow::bail!("Tenimon rejected OSC 52 pipe request with status {status}"),
         }
     })
     .await
-    .context("waiting for YiTerm OSC 52 pipe response")?
+    .context("waiting for Tenimon OSC 52 pipe response")?
 }
 
 struct Console {
@@ -928,7 +928,7 @@ fn run_inner(real_ssh: &Path, directory: &Path, args: Vec<OsString>, mosh: bool)
         let mut input_open = true;
         let mut session_reply_pending = true;
         let mut osc52_filter = super::osc52::Filter::default();
-        let mut mouse_diagnostics = tracing::enabled!(target: "yiterm::mouse", tracing::Level::DEBUG)
+        let mut mouse_diagnostics = tracing::enabled!(target: "tenimon::mouse", tracing::Level::DEBUG)
             .then(crate::mouse::MouseModes::default);
         let result = async {
             if let Some(endpoint) = endpoint {
@@ -969,7 +969,7 @@ fn run_inner(real_ssh: &Path, directory: &Path, args: Vec<OsString>, mosh: bool)
                                     russh::ChannelMsg::Data { data } | russh::ChannelMsg::ExtendedData { data, .. } => {
                                         if let Some(observer) = &mut mouse_diagnostics {
                                             for (mode, enabled) in observer.observe(&data) {
-                                                tracing::debug!(target: "yiterm::mouse",
+                                                tracing::debug!(target: "tenimon::mouse",
                                                     source = "ssh_remote_output", mode,
                                                     name = crate::mouse::mode_name(mode), enabled,
                                                     "Mouse mode request before ConPTY"

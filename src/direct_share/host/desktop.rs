@@ -1,8 +1,8 @@
 use super::*;
 #[cfg(target_os = "linux")]
-use yiterm::screen_share::linux as platform;
+use tenimon::screen_share::linux as platform;
 #[cfg(windows)]
-use yiterm::screen_share::windows as platform;
+use tenimon::screen_share::windows as platform;
 
 pub(super) async fn session(
     stream: ServerStream,
@@ -21,7 +21,7 @@ pub(super) async fn session(
     let (mut reader, mut writer) = tokio::io::split(stream);
     timeout(IO_TIMEOUT, transport::write(&mut writer, compressed, telemetry::CAPABILITY)).await??;
     let (probes, mut replies) = mpsc::channel(2);
-    eprintln!("YiTerm viewer connected.");
+    eprintln!("Tenimon viewer connected.");
     let result = {
         let receive = receive(
             &mut reader,

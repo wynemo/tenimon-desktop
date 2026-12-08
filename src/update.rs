@@ -71,7 +71,7 @@ impl Default for Controller {
         let state = std::env::current_exe()
             .ok()
             .and_then(|exe| {
-                let path = exe.parent()?.join(".yiterm-update-error.txt");
+                let path = exe.parent()?.join(".tenimon-update-error.txt");
                 let error = fs::read_to_string(&path).ok()?;
                 let _ = fs::remove_file(path);
                 Some(State::Failed(error))
@@ -260,9 +260,9 @@ fn prepare(release: &Release) -> Result<Prepared> {
         "Bundle updates are not supported; download the new application manually"
     );
     let staging = tempfile::Builder::new()
-        .prefix(".yiterm-update-")
+        .prefix(".tenimon-update-")
         .tempdir_in(&target)
-        .context("Installation directory is not writable; move YiTerm to a writable folder")?;
+        .context("Installation directory is not writable; move Tenimon to a writable folder")?;
     let (asset, checksum_asset) = release_assets(release)?;
     let archive = staging.path().join(asset.name());
     download(
@@ -444,7 +444,7 @@ fn apply_plan(path: &Path) -> Result<()> {
         .write(true)
         .create(true)
         .truncate(false)
-        .open(plan.target.join(".yiterm-update.lock"))?;
+        .open(plan.target.join(".tenimon-update.lock"))?;
     lock.try_lock()
         .context("Another update is already installing")?;
     validate_payload(&plan.payload, &plan.files)?;
@@ -472,7 +472,7 @@ fn apply_plan(path: &Path) -> Result<()> {
                     "Installation failed: {error:#}. Recovery files: {}",
                     root.display()
                 );
-                fs::write(plan.target.join(".yiterm-update-error.txt"), &message)?;
+                fs::write(plan.target.join(".tenimon-update-error.txt"), &message)?;
                 if fs::read_dir(&stash)?.next().is_none() {
                     let _ = restart(&plan);
                 }
@@ -482,8 +482,8 @@ fn apply_plan(path: &Path) -> Result<()> {
     }
     if let Err(error) = restart(&plan) {
         let message =
-            format!("Update installed but restart failed: {error:#}. Launch YiTerm manually.");
-        fs::write(plan.target.join(".yiterm-update-error.txt"), &message)?;
+            format!("Update installed but restart failed: {error:#}. Launch Tenimon manually.");
+        fs::write(plan.target.join(".tenimon-update-error.txt"), &message)?;
         bail!(message);
     }
     // The framework relocates/deletes the running helper on Windows so staging

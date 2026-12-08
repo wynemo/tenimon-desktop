@@ -1,4 +1,4 @@
-YiTerm Tailcat helper dependency notices
+Tenimon Tailcat helper dependency notices
 Pinned Tailcat: b9491c13c63925af4119aca70bd21b1691ff3d5b
 
 

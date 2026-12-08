@@ -4,7 +4,7 @@
 
 轻量原生终端，支持 macOS、Windows 和 Linux。
 
-![tenimon 在 Windows 上运行，使用浅色主题连接远端会话](assets/screenshots/yiterm-windows.png)
+![tenimon 在 Windows 上运行，使用浅色主题连接远端会话](assets/screenshots/tenimon-windows.png)
 
 ## 下载运行
 
@@ -30,10 +30,10 @@
 
 Windows、macOS 和 Linux 均支持在终端内直接显示图片。部分应用可能需要将 `TERM_PROGRAM` 环境变量设为 `ghostty`。
 
-![tenimon 在 macOS 上显示 Codex 中的图片](assets/screenshots/yiterm-macos-images.png)
+![tenimon 在 macOS 上显示 Codex 中的图片](assets/screenshots/tenimon-macos-images.png)
 
-![tenimon 在 Linux 上显示 Codex 中的图片](assets/screenshots/yiterm-linux-images.png)
+![tenimon 在 Linux 上显示 Codex 中的图片](assets/screenshots/tenimon-linux-images.png)
 
-![tenimon 在 Windows 上通过 SSH 显示 Codex 中的图片](assets/screenshots/yiterm-windows-images.png)
+![tenimon 在 Windows 上通过 SSH 显示 Codex 中的图片](assets/screenshots/tenimon-windows-images.png)
 
 构建、快捷键、配置和日志等详情见 [技术与详细使用说明](TECHNICAL.md)。

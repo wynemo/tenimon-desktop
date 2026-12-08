@@ -98,7 +98,7 @@ final class VirtualDesktopCapture {
                 try await stream.updateConfiguration(configuration)
             }
             capture.sourceAspect = w / h
-            let message = "YiTerm: refreshed full desktop capture display=\(id) pixels=\(Int(w))x\(Int(h))\n"
+            let message = "Tenimon: refreshed full desktop capture display=\(id) pixels=\(Int(w))x\(Int(h))\n"
             FileHandle.standardError.write(Data(message.utf8))
             return true
         } catch {
@@ -112,7 +112,7 @@ final class VirtualDesktopCapture {
     func cancel() { pending?.cancel(); pending = nil }
 }
 
-@_cdecl("yiterm_capture_resize_desktop")
+@_cdecl("tenimon_capture_resize_desktop")
 public func resizeDesktop(_ width: Int32, _ height: Int32, _ scale: Int32) {
     DispatchQueue.main.async {
         guard #available(macOS 13.0, *), let capture = activeCapture as? Capture,

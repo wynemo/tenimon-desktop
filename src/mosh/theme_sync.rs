@@ -16,7 +16,7 @@ pub(super) fn monitor(
 ) -> (mpsc::Receiver<Vec<u8>>, JoinHandle<()>) {
     let (sender, receiver) = mpsc::channel(1);
     let task = tokio::spawn(async move {
-        let path = std::env::var_os("YITERM_CONFIG_PATH")
+        let path = std::env::var_os("TENIMON_CONFIG_PATH")
             .map(std::path::PathBuf::from)
             .map(Ok)
             .unwrap_or_else(crate::logging::config_path);

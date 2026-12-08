@@ -1,4 +1,4 @@
-//! Clipboard transport scoped to one live YiTerm control connection.
+//! Clipboard transport scoped to one live Tenimon control connection.
 //! The exchange, native adapter and bounded file bundle are adapted from myremoteapp.
 pub(super) mod exchange;
 mod files;

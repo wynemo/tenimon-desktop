@@ -1,6 +1,6 @@
 # Third-party software
 
-YiTerm includes these components under their respective licenses:
+Tenimon includes these components under their respective licenses:
 
 - GPUI 0.2.2 (macOS / Windows): Apache-2.0, https://github.com/zed-industries/zed
 - GPUI Component 0.5.0 and component icon assets (macOS / Windows): Apache-2.0, https://github.com/longbridge/gpui-component

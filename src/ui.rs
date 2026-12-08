@@ -227,15 +227,15 @@ fn install_native_menus(cx: &mut App) {
     ]);
     cx.set_menus(vec![
         NativeMenu {
-            name: "YiTerm".into(),
+            name: "Tenimon".into(),
             items: vec![
-                Item::action("About YiTerm", ShowAbout),
+                Item::action("About Tenimon", ShowAbout),
                 Item::separator(),
                 Item::action("Settings…", OpenSettings),
                 Item::separator(),
                 Item::os_submenu("Services", gpui::SystemMenuType::Services),
                 Item::separator(),
-                Item::action("Quit YiTerm", Quit),
+                Item::action("Quit Tenimon", Quit),
             ],
         },
         NativeMenu {
@@ -250,9 +250,9 @@ fn install_native_menus(cx: &mut App) {
         NativeMenu {
             name: "Tools".into(),
             items: vec![
-                Item::action("Connect to YiTerm…", ConnectShare),
-                Item::action("Start YiTerm Sharing…", StartSharing),
-                Item::action("Stop YiTerm Sharing", StopSharing),
+                Item::action("Connect to Tenimon…", ConnectShare),
+                Item::action("Start Tenimon Sharing…", StartSharing),
+                Item::action("Stop Tenimon Sharing", StopSharing),
                 Item::action("Open Log File", OpenLog),
             ],
         },
@@ -859,10 +859,10 @@ impl TerminalUi {
             .is_some_and(|host| host.is_finished())
         {
             self.share_host = None;
-            self.app.error = Some("YiTerm sharing listener stopped".into());
+            self.app.error = Some("Tenimon sharing listener stopped".into());
             changed = true;
         }
-        if matches!(self.app.updater.state, yiterm::update::State::Restarting) {
+        if matches!(self.app.updater.state, tenimon::update::State::Restarting) {
             for tab in &mut self.app.tabs {
                 for pane in &mut tab.panes {
                     pane.close_transport();
@@ -1360,7 +1360,7 @@ impl TerminalUi {
             return;
         }
         let platform_bytes = if m.platform && self.session().screen_input_active() {
-            yiterm::keyboard::platform_key(key, m.shift, m.alt, m.control)
+            tenimon::keyboard::platform_key(key, m.shift, m.alt, m.control)
         } else {
             None
         };
@@ -1499,7 +1499,7 @@ impl TerminalUi {
         }
         let pane = self.session();
         let button = button_code(event.button);
-        tracing::debug!(target: "yiterm::mouse",
+        tracing::debug!(target: "tenimon::mouse",
             session_id = %pane.log_id, button = ?event.button,
             shift = event.modifiers.shift, mode = ?pane.term.mode(),
             display_offset = pane.term.grid().display_offset(),
@@ -2147,7 +2147,7 @@ fn paint_terminal(
         }
     }
     paint_graphics(pane, rect, true, window);
-    tracing::trace!(target: "yiterm::cursor",
+    tracing::trace!(target: "tenimon::cursor",
         session_id = %pane.log_id, source = "gpui_renderer",
         focused, display_offset = offset,
         visible = pane.term.mode().contains(TermMode::SHOW_CURSOR),
@@ -2321,7 +2321,7 @@ fn mouse_bytes(
 
 pub(super) fn key_bytes(key: &str, m: Modifiers, app_cursor: bool) -> Option<Vec<u8>> {
     if m.control && matches!(key, "space" | " ") {
-        return Some(yiterm::keyboard::modified(vec![0], m.shift, m.alt, true));
+        return Some(tenimon::keyboard::modified(vec![0], m.shift, m.alt, true));
     }
     if m.control && key.len() == 1 {
         let c = key.as_bytes()[0].to_ascii_uppercase();
@@ -2365,7 +2365,7 @@ pub(super) fn key_bytes(key: &str, m: Modifiers, app_cursor: bool) -> Option<Vec
         _ if m.alt && !m.platform && !m.control && key.chars().count() == 1 => format!("\x1b{key}"),
         _ => return None,
     };
-    Some(yiterm::keyboard::modified(
+    Some(tenimon::keyboard::modified(
         text.into_bytes(),
         m.shift,
         m.alt,
@@ -3146,7 +3146,7 @@ impl Render for TerminalUi {
                     );
                 if self.app.tabs[self.app.active].focused().is_direct_share() {
                     items = items.child(self.menu_button(
-                        "reconnect-yiterm",
+                        "reconnect-tenimon",
                         "Reconnect",
                         cx,
                         |this, window, _| {
@@ -3158,8 +3158,8 @@ impl Render for TerminalUi {
                 }
             } else {
                 items = items.child(self.menu_button(
-                    "connect-yiterm",
-                    "Connect to YiTerm…",
+                    "connect-tenimon",
+                    "Connect to Tenimon…",
                     cx,
                     |this, window, cx| {
                         this.open_share_dialog(false, window, cx);
@@ -3167,13 +3167,13 @@ impl Render for TerminalUi {
                 ));
                 {
                     if self.share_host.is_some() {
-                        items = items.child(self.menu_button("show-yiterm-code", "Show connection QR code…", cx,
+                        items = items.child(self.menu_button("show-tenimon-code", "Show connection QR code…", cx,
                             |this, _, _| { if let Some(host) = &mut this.share_host { host.pairing_visible = true; } this.menu = None; }));
                     }
                     items = if let Some(host) = &self.share_host {
                         items.child(self.menu_button(
-                            "stop-yiterm-sharing",
-                            format!("Stop YiTerm Sharing ({})", host.address),
+                            "stop-tenimon-sharing",
+                            format!("Stop Tenimon Sharing ({})", host.address),
                             cx,
                             |this, _, _| {
                                 this.share_host = None;
@@ -3182,8 +3182,8 @@ impl Render for TerminalUi {
                         ))
                     } else {
                         items.child(self.menu_button(
-                            "start-yiterm-sharing",
-                            "Start YiTerm Sharing…",
+                            "start-tenimon-sharing",
+                            "Start Tenimon Sharing…",
                             cx,
                             |this, window, cx| this.open_share_dialog(true, window, cx),
                         ))
@@ -3658,9 +3658,9 @@ impl Render for TerminalUi {
                         .flex_col()
                         .gap(px(6.))
                         .child(div().text_size(px(20.)).child(if hosting {
-                            "Start YiTerm Sharing"
+                            "Start Tenimon Sharing"
                         } else {
-                            "Connect to YiTerm"
+                            "Connect to Tenimon"
                         }))
                         .child(label(if hosting {
                             "Share your desktop with another device."
@@ -3842,18 +3842,18 @@ impl TerminalUi {
         cx.spawn_in(window, async move |this, cx| {
             let (sender, receiver) = async_channel::bounded(1);
             let worker = std::thread::Builder::new()
-                .name("yiterm-browser-tunnel".into())
+                .name("tenimon-browser-tunnel".into())
                 .spawn(move || {
                     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        (|| -> anyhow::Result<(yiterm::native_ssh::SocksTunnel, u32)> {
+                        (|| -> anyhow::Result<(tenimon::native_ssh::SocksTunnel, u32)> {
                             let root = root.context("Focused pane has no live terminal process")?;
                             let detection = ssh::detect(root, group, &ssh_context)?
                                 .context("No SSH process is running in the focused pane")?;
                             let pipe = detection.upload_pipe.context(
-                                "The active SSH process is not YiTerm's built-in Windows session; system OpenSSH cannot share its authenticated connection",
+                                "The active SSH process is not Tenimon's built-in Windows session; system OpenSSH cannot share its authenticated connection",
                             )?;
-                            let tunnel = yiterm::native_ssh::SocksTunnel::start(
-                                yiterm::native_ssh::socks_pipe_name(&pipe),
+                            let tunnel = tenimon::native_ssh::SocksTunnel::start(
+                                tenimon::native_ssh::socks_pipe_name(&pipe),
                                 detection.identity.pid,
                             )?;
                             Ok((tunnel, detection.identity.pid))
@@ -4845,14 +4845,14 @@ impl TerminalUi {
             .flex_col()
             .items_center()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(gpui::img("icons/yiterm.png").size(px(80.)).flex_shrink_0())
+            .child(gpui::img("icons/tenimon.png").size(px(80.)).flex_shrink_0())
             .child(
                 div()
                     .mt(px(16.))
                     .text_size(px(24.))
                     .line_height(px(28.))
                     .font_weight(gpui::FontWeight::BOLD)
-                    .child("YiTerm"),
+                    .child("Tenimon"),
             )
             .child(
                 div()
@@ -4872,7 +4872,7 @@ impl TerminalUi {
                     .mt(px(24.))
                     .child(format!("Version  {}", env!("CARGO_PKG_VERSION"))),
             );
-        if let Some(revision) = option_env!("YITERM_BUILD_REV") {
+        if let Some(revision) = option_env!("TENIMON_BUILD_REV") {
             let short = revision.get(..8).unwrap_or(revision);
             panel = panel.child(
                 div()
@@ -4882,7 +4882,7 @@ impl TerminalUi {
                     .child(format!("Commit  {short}"))
                     .on_click(cx.listener(move |_, _, _, cx| {
                         cx.open_url(&format!(
-                            "https://github.com/wynemo/yiterm/commit/{revision}"
+                            "https://github.com/wynemo/tenimon-desktop/commit/{revision}"
                         ))
                     })),
             );
@@ -4901,10 +4901,10 @@ impl TerminalUi {
                 .items_center()
                 .gap(px(8.))
                 .child(self.about_button("docs", "Docs", cx, |_, _, cx| {
-                    cx.open_url("https://github.com/wynemo/yiterm/blob/main/TECHNICAL.md")
+                    cx.open_url("https://github.com/wynemo/tenimon-desktop/blob/main/TECHNICAL.md")
                 }))
                 .child(self.about_button("github", "GitHub", cx, |_, _, cx| {
-                    cx.open_url("https://github.com/wynemo/yiterm")
+                    cx.open_url("https://github.com/wynemo/tenimon-desktop")
                 }))
                 .child(self.about_button("licenses", "Licenses", cx, |this, _, _| {
                     this.app.about_licenses = !this.app.about_licenses
@@ -5096,9 +5096,9 @@ fn apply_component_theme(theme: ThemeMode, window: Option<&mut Window>, cx: &mut
 struct UiAssets;
 impl gpui::AssetSource for UiAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        if path == "icons/yiterm.png" {
+        if path == "icons/tenimon.png" {
             return Ok(Some(Cow::Borrowed(include_bytes!(
-                "../assets/icons/yiterm.png"
+                "../assets/icons/tenimon.png"
             ))));
         }
         if path == "icons/git-branch.svg" {
@@ -5110,8 +5110,8 @@ impl gpui::AssetSource for UiAssets {
     }
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
         let mut assets = gpui::AssetSource::list(&gpui_component_assets::Assets, path)?;
-        if "icons/yiterm.png".starts_with(path) {
-            assets.push("icons/yiterm.png".into());
+        if "icons/tenimon.png".starts_with(path) {
+            assets.push("icons/tenimon.png".into());
         }
         if "icons/git-branch.svg".starts_with(path) {
             assets.push("icons/git-branch.svg".into());

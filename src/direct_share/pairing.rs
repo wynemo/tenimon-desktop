@@ -73,7 +73,7 @@ impl Invitation {
         self.texture
             .get_or_init(|| {
                 ctx.load_texture(
-                    "yiterm-pairing",
+                    "tenimon-pairing",
                     eframe::egui::ColorImage::from_rgba_unmultiplied(
                         [self.pixels.width() as usize, self.pixels.height() as usize],
                         self.pixels.as_raw(),
@@ -123,7 +123,7 @@ impl Pairing {
             };
             let helper = executable
                 .parent()
-                .context("Cannot locate YiTerm")?
+                .context("Cannot locate Tenimon")?
                 .join(name);
             let mut command = Command::new(helper);
             command

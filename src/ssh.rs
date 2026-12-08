@@ -59,15 +59,20 @@ impl Integration {
     pub fn configure(&self, command: &mut portable_pty::CommandBuilder) -> Result<()> {
         // Do not propagate the former PATH-shim protocol into new shells.
         for key in [
+            "TENIMON_REAL_SSH",
+            "TENIMON_SSH_DIRECTORY",
+            "TENIMON_ORIGINAL_ZDOTDIR",
             "YITERM_REAL_SSH",
             "YITERM_SSH_DIRECTORY",
             "YITERM_ORIGINAL_ZDOTDIR",
         ] {
             command.env_remove(key);
         }
-        // A new YiTerm may itself have been launched inside an old YiTerm
+        // A new Tenimon may itself have been launched inside an old Tenimon
         // shell. Remove only that verified legacy shim, not arbitrary paths.
-        if let Some(directory) = std::env::var_os("YITERM_SSH_DIRECTORY") {
+        if let Some(directory) = std::env::var_os("TENIMON_SSH_DIRECTORY")
+            .or_else(|| std::env::var_os("YITERM_SSH_DIRECTORY"))
+        {
             let bin = PathBuf::from(directory).join("bin");
             if legacy_unix_ssh_shim(&bin.join("ssh")) {
                 let paths = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
@@ -98,7 +103,7 @@ impl Integration {
 fn unix_control_path() -> Result<PathBuf> {
     use std::os::unix::fs::{DirBuilderExt, MetadataExt};
     let home = directories::BaseDirs::new().context("Cannot locate home directory")?;
-    let root = home.home_dir().join(".yiterm");
+    let root = home.home_dir().join(".tenimon");
     let directory = root.join("ssh");
     for path in [&root, &directory] {
         match std::fs::DirBuilder::new().mode(0o700).create(path) {
@@ -133,12 +138,12 @@ fn legacy_unix_ssh_shim(path: &Path) -> bool {
 #[cfg(windows)]
 impl Integration {
     pub fn new(executable: &Path) -> Result<Self> {
-        let directory = tempfile::Builder::new().prefix("yiterm-").tempdir()?;
+        let directory = tempfile::Builder::new().prefix("tenimon-").tempdir()?;
         let bin = windows_helper(executable)?
             .parent()
             .context("SSH helper has no parent directory")?
             .to_path_buf();
-        let real_ssh = std::env::var_os("YITERM_REAL_SSH")
+        let real_ssh = std::env::var_os("TENIMON_REAL_SSH")
             .and_then(|path| PathBuf::from(path).canonicalize().ok())
             .filter(|path| !same_file(path, &bin.join("ssh.exe")) && !bundled_windows_ssh(path))
             .or_else(|| find_program("ssh", Some(&bin)));
@@ -178,12 +183,12 @@ impl Integration {
             &std::env::var_os("PATH").unwrap_or_default(),
         ));
         command.env("PATH", std::env::join_paths(paths)?);
-        command.env("YITERM_SSH_DIRECTORY", self.directory.path());
+        command.env("TENIMON_SSH_DIRECTORY", self.directory.path());
         for (key, value) in crate::logging::child_environment() {
             command.env(key, value);
         }
         if let Some(real_ssh) = &self.real_ssh {
-            command.env("YITERM_REAL_SSH", real_ssh);
+            command.env("TENIMON_REAL_SSH", real_ssh);
         }
         Ok(())
     }
@@ -251,18 +256,18 @@ impl Integration {
                 let original = std::env::var_os("ZDOTDIR")
                     .map(PathBuf::from)
                     .unwrap_or(home);
-                command.env("YITERM_ORIGINAL_ZDOTDIR", &original);
+                command.env("TENIMON_ORIGINAL_ZDOTDIR", &original);
                 let root = crate::paste::quote_posix(&self.directory.path().to_string_lossy());
                 std::fs::write(
                     self.directory.path().join(".zshenv"),
                     format!(
-                        "ZDOTDIR=$YITERM_ORIGINAL_ZDOTDIR\n[[ ! -f $ZDOTDIR/.zshenv ]] || source $ZDOTDIR/.zshenv\nYITERM_ORIGINAL_ZDOTDIR=${{ZDOTDIR:-$HOME}}\nZDOTDIR={root}\n"
+                        "ZDOTDIR=$TENIMON_ORIGINAL_ZDOTDIR\n[[ ! -f $ZDOTDIR/.zshenv ]] || source $ZDOTDIR/.zshenv\nTENIMON_ORIGINAL_ZDOTDIR=${{ZDOTDIR:-$HOME}}\nZDOTDIR={root}\n"
                     ),
                 )?;
                 std::fs::write(
                     self.directory.path().join(".zshrc"),
                     format!(
-                        "ZDOTDIR=$YITERM_ORIGINAL_ZDOTDIR\n[[ ! -f $ZDOTDIR/.zshrc ]] || source $ZDOTDIR/.zshrc\nexport PATH={quoted}:\"$PATH\"\n"
+                        "ZDOTDIR=$TENIMON_ORIGINAL_ZDOTDIR\n[[ ! -f $ZDOTDIR/.zshrc ]] || source $ZDOTDIR/.zshrc\nexport PATH={quoted}:\"$PATH\"\n"
                     ),
                 )?;
                 command.env("ZDOTDIR", self.directory.path());
@@ -349,7 +354,7 @@ fn same_file(left: &Path, right: &Path) -> bool {
         .is_some_and(|(left, right)| left == right)
 }
 
-// A development build or another YiTerm installation can already be in PATH.
+// A development build or another Tenimon installation can already be in PATH.
 // Never use its helper as the system OpenSSH client, including when the current
 // pane uses a separately packaged copy. Cargo adds build outputs to test PATH.
 fn bundled_windows_ssh(path: &Path) -> bool {
@@ -407,9 +412,9 @@ fn find_program_in(
 
 #[cfg(windows)]
 pub fn run_wrapper() -> Result<()> {
-    let real = std::env::var_os("YITERM_REAL_SSH").context("Missing real SSH executable")?;
+    let real = std::env::var_os("TENIMON_REAL_SSH").context("Missing real SSH executable")?;
     let directory = PathBuf::from(
-        std::env::var_os("YITERM_SSH_DIRECTORY").context("Missing session directory")?,
+        std::env::var_os("TENIMON_SSH_DIRECTORY").context("Missing session directory")?,
     );
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let args = {
@@ -428,7 +433,9 @@ pub fn run_wrapper() -> Result<()> {
     // Wrapper variables must not propagate to remote sessions via SendEnv.
     command
         .env_remove("YITERM_REAL_SSH")
-        .env_remove("YITERM_SSH_DIRECTORY");
+        .env_remove("TENIMON_REAL_SSH")
+        .env_remove("YITERM_SSH_DIRECTORY")
+        .env_remove("TENIMON_SSH_DIRECTORY");
     let status = command.status()?;
     std::process::exit(status.code().unwrap_or(1));
 }
@@ -749,18 +756,18 @@ pub fn run_mosh_wrapper() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
         println!(
-            "YiTerm Mosh\nUsage: mosh [SSH options] [--] [user@]host\nOptions: -p SSH_PORT, -l USER, -i KEY, -F CONFIG, -J JUMP, -o OPTION\nRequires remote mosh-server and direct UDP access (default ports 60000-61000).\nQuit: Ctrl-^ followed by ."
+            "Tenimon Mosh\nUsage: mosh [SSH options] [--] [user@]host\nOptions: -p SSH_PORT, -l USER, -i KEY, -F CONFIG, -J JUMP, -o OPTION\nRequires remote mosh-server and direct UDP access (default ports 60000-61000).\nQuit: Ctrl-^ followed by ."
         );
         return Ok(());
     }
     if args.iter().any(|arg| arg == "--version" || arg == "-V") {
-        println!("YiTerm Mosh {}", env!("CARGO_PKG_VERSION"));
+        println!("Tenimon Mosh {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
-    let real = std::env::var_os("YITERM_REAL_SSH")
-        .context("Start Mosh inside YiTerm so the OpenSSH path is available")?;
+    let real = std::env::var_os("TENIMON_REAL_SSH")
+        .context("Start Mosh inside Tenimon so the OpenSSH path is available")?;
     let directory = PathBuf::from(
-        std::env::var_os("YITERM_SSH_DIRECTORY").context("Missing YiTerm session directory")?,
+        std::env::var_os("TENIMON_SSH_DIRECTORY").context("Missing Tenimon session directory")?,
     );
     let code = crate::native_ssh::run_mosh(Path::new(&real), &directory, args)?;
     std::process::exit(code);

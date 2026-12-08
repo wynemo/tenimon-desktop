@@ -43,10 +43,7 @@ enum BrowserProfile {
 
 impl BrowserProfile {
     fn persistent() -> anyhow::Result<Self> {
-        let path = directories::BaseDirs::new()
-            .context("Cannot locate local browser data directory")?
-            .data_local_dir()
-            .join("yiterm/browser");
+        let path = tenimon::logging::browser_directory()?;
         std::fs::create_dir_all(&path)
             .with_context(|| format!("Cannot create browser data directory: {}", path.display()))?;
         Ok(Self::Persistent(path))
@@ -55,7 +52,7 @@ impl BrowserProfile {
     fn temporary() -> anyhow::Result<Self> {
         Ok(Self::Temporary(
             tempfile::Builder::new()
-                .prefix("yiterm-vnc-")
+                .prefix("tenimon-vnc-")
                 .tempdir()
                 .context("Cannot create temporary VNC browser data directory")?,
         ))
@@ -75,9 +72,9 @@ impl BrowserProfile {
 struct BrowserLifetime {
     executor: gpui::ForegroundExecutor,
     _resources: (
-        Rc<yiterm::native_ssh::SocksTunnel>,
+        Rc<tenimon::native_ssh::SocksTunnel>,
         Rc<anyhow::Result<BrowserProfile>>,
-        Option<Rc<yiterm::vnc::VncBridge>>,
+        Option<Rc<tenimon::vnc::VncBridge>>,
     ),
 }
 
@@ -159,7 +156,7 @@ impl gpui::EventEmitter<OpenBrowserTab> for BrowserPage {}
 
 /// A terminal tab owns a side panel. Pages share SSH; VNC uses isolated profiles.
 pub(crate) struct BrowserUi {
-    tunnel: Rc<yiterm::native_ssh::SocksTunnel>,
+    tunnel: Rc<tenimon::native_ssh::SocksTunnel>,
     ssh_pid: u32,
     user_data: Rc<anyhow::Result<BrowserProfile>>,
     pages: Vec<(u64, gpui::Entity<BrowserPage>)>,
@@ -175,7 +172,7 @@ impl gpui::EventEmitter<OpenWebTab> for BrowserUi {}
 
 impl BrowserUi {
     pub(super) fn new(
-        tunnel: yiterm::native_ssh::SocksTunnel,
+        tunnel: tenimon::native_ssh::SocksTunnel,
         ssh_pid: u32,
         initial_url: String,
         window: &mut Window,
@@ -402,9 +399,9 @@ impl Render for BrowserUi {
 }
 
 struct BrowserPage {
-    _tunnel: Rc<yiterm::native_ssh::SocksTunnel>,
+    _tunnel: Rc<tenimon::native_ssh::SocksTunnel>,
     _ssh_pid: u32,
-    _vnc: Option<Rc<yiterm::vnc::VncBridge>>,
+    _vnc: Option<Rc<tenimon::vnc::VncBridge>>,
     webview: Option<WebViewState>,
     visible: bool,
     _user_data: Rc<anyhow::Result<BrowserProfile>>,
@@ -418,7 +415,7 @@ struct BrowserPage {
 
 impl BrowserPage {
     pub(super) fn new(
-        tunnel: Rc<yiterm::native_ssh::SocksTunnel>,
+        tunnel: Rc<tenimon::native_ssh::SocksTunnel>,
         ssh_pid: u32,
         user_data: Rc<anyhow::Result<BrowserProfile>>,
         initial_url: String,
@@ -426,7 +423,7 @@ impl BrowserPage {
         cx: &mut ViewContext<Self>,
     ) -> Self {
         let is_vnc = initial_url == "yiterm:vnc";
-        let bridge_result = is_vnc.then(|| yiterm::vnc::VncBridge::start(tunnel.port()));
+        let bridge_result = is_vnc.then(|| tenimon::vnc::VncBridge::start(tunnel.port()));
         let (vnc, bridge_error) = match bridge_result {
             Some(Ok(bridge)) => (Some(Rc::new(bridge)), None),
             Some(Err(error)) => (None, Some(error)),
@@ -571,7 +568,7 @@ impl BrowserPage {
                     Err(error) => {
                         tracing::warn!(%error, "Could not initialize WebView2");
                         this.status = Some(format!(
-                            "Cannot initialize WebView2: {error:#}. Check the WebView2 Runtime and close any other YiTerm browser using this data directory."
+                            "Cannot initialize WebView2: {error:#}. Check the WebView2 Runtime and close any other Tenimon browser using this data directory."
                         ));
                     }
                 }

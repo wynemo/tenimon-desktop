@@ -4,7 +4,11 @@
 __pycache__/
 /conpty.dll
 /OpenConsole.exe
-/yiterm.exe
-/yiterm
+/tenimon.exe
+/tenimon
 
 /bin/
+
+# Legacy downloads
+/yiterm
+/yiterm.exe

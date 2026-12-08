@@ -16,7 +16,7 @@ pub fn initialize() -> Result<bool> {
     let executable = std::env::current_exe()?;
     let directory = executable.parent().context("Executable has no directory")?;
     let dll = directory.join("conpty.dll");
-    if !dll.exists() && option_env!("YITERM_BUILD_REV").is_none() {
+    if !dll.exists() && option_env!("TENIMON_BUILD_REV").is_none() {
         tracing::warn!(
             runtime = "system",
             graphics = false,

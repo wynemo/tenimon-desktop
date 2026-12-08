@@ -14,9 +14,9 @@ mod ui;
 #[path = "ui_egui.rs"]
 mod ui;
 use portable_pty::{MasterPty, PtySize};
-use yiterm::settings::{self, CursorSettings, CursorShape};
-use yiterm::theme::ThemeMode;
-use yiterm::{logging, mouse, paste, shell_directory, ssh};
+use tenimon::settings::{self, CursorSettings, CursorShape};
+use tenimon::theme::ThemeMode;
+use tenimon::{logging, mouse, paste, shell_directory, ssh};
 #[cfg(windows)]
 mod conpty;
 use alacritty_terminal::{
@@ -38,7 +38,7 @@ use std::{
     sync::{Arc, atomic::Ordering, mpsc},
     time::{Duration, Instant},
 };
-use yiterm::backend::{Color as Rgba, PointerButton, Repaint, rgb};
+use tenimon::backend::{Color as Rgba, PointerButton, Repaint, rgb};
 const TERMINAL_FONT_SIZE: f32 = 16.0;
 const TERMINAL_LINE_HEIGHT: f32 = 1.3;
 const MAX_OSC52_CLIPBOARD_BYTES: usize = 1024 * 1024;
@@ -59,17 +59,17 @@ fn wake_ui() {}
 #[command(name = "tenimon", version, about = "A small native terminal with clipboard image paste")]
 struct Args {
     #[command(flatten)]
-    screen_share: yiterm::screen_share::Options,
-    /// Listen for YiTerm screen sharing on this IP:PORT (macOS, Windows or Linux X11).
+    screen_share: tenimon::screen_share::Options,
+    /// Listen for Tenimon screen sharing on this IP:PORT (macOS, Windows or Linux X11).
     #[arg(long, requires = "share_screen", conflicts_with_all = ["share_list", "share_stats"])]
     share_listen: Option<std::net::SocketAddr>,
-    /// Print the active Tenimon QR connection link from a running YiTerm host.
+    /// Print the active Tenimon QR connection link from a running Tenimon host.
     #[arg(long, conflicts_with_all = ["share_screen", "share_connect", "ssh", "mosh", "shell"])]
     share_link: bool,
-    /// Select the sharing port when multiple YiTerm hosts are running.
+    /// Select the sharing port when multiple Tenimon hosts are running.
     #[arg(long, requires = "share_link")]
     share_link_port: Option<u16>,
-    /// View a YiTerm host sharing its screen at HOST:PORT.
+    /// View a Tenimon host sharing its screen at HOST:PORT.
     #[arg(long, conflicts_with_all = ["ssh", "mosh", "shell", "share_screen"])]
     share_connect: Option<String>,
     #[arg(skip)]
@@ -85,7 +85,7 @@ struct Args {
     /// Configuration TOML file.
     #[arg(long)]
     config: Option<std::path::PathBuf>,
-    /// Override logging filter (e.g. warn,yiterm=debug).
+    /// Override logging filter (e.g. warn,tenimon=debug).
     #[arg(long)]
     log_filter: Option<String>,
     /// Local shell executable. Defaults to $SHELL or powershell.exe.
@@ -151,7 +151,7 @@ struct TerminalSession {
     transport: TerminalTransport,
     integration: ssh::Integration,
     #[cfg(windows)]
-    clipboard_requests: yiterm::native_ssh::ClipboardRequests,
+    clipboard_requests: tenimon::native_ssh::ClipboardRequests,
     #[cfg(windows)]
     direct_ssh_graphics: Option<bool>,
     paste_result: mpsc::Receiver<Result<PasteResult>>,
@@ -202,9 +202,9 @@ impl TerminalSession {
         shell_settings: &settings::ShellSettings,
     ) -> Result<Self> {
         let log_id = uuid::Uuid::new_v4();
-        tracing::trace!(target: "yiterm::mouse",
+        tracing::trace!(target: "tenimon::mouse",
             "build={} transport=raw_vt",
-            option_env!("YITERM_BUILD_REV").unwrap_or("local")
+            option_env!("TENIMON_BUILD_REV").unwrap_or("local")
         );
         tracing::info!(
             session_id = %log_id,
@@ -280,7 +280,7 @@ impl TerminalSession {
                     .clone()
                     .map(Ok)
                     .unwrap_or_else(logging::config_path)?;
-                command.env("YITERM_CONFIG_PATH", std::path::absolute(path)?);
+                command.env("TENIMON_CONFIG_PATH", std::path::absolute(path)?);
             }
             let child = pair
                 .slave
@@ -477,7 +477,7 @@ impl TerminalSession {
         }
     }
     fn write_mouse(&mut self, report: &[u8]) {
-        tracing::trace!(target: "yiterm::mouse",
+        tracing::trace!(target: "tenimon::mouse",
             "send protocol={:?} cols={} rows={} hex={}",
             self.mouse_modes.protocol(*self.term.mode()),
             self.size.cols,
@@ -485,7 +485,7 @@ impl TerminalSession {
             mouse::hex(report)
         );
         match self.send_input(report) {
-            Ok(()) => tracing::trace!(target: "yiterm::mouse", "write_ok"),
+            Ok(()) => tracing::trace!(target: "tenimon::mouse", "write_ok"),
             Err(error) => {
                 tracing::error!(%error, "PTY mouse write failed");
                 self.status = error.to_string();
@@ -713,15 +713,15 @@ impl TerminalSession {
             let requests = self.mouse_modes.observe(&bytes);
             self.graphics.feed(&bytes);
             self.graphics.advance(&mut self.parser, &mut self.term);
-            if tracing::enabled!(target: "yiterm::cursor", tracing::Level::DEBUG) {
+            if tracing::enabled!(target: "tenimon::cursor", tracing::Level::DEBUG) {
                 let visible = self.term.mode().contains(TermMode::SHOW_CURSOR);
                 if previous_mode.contains(TermMode::SHOW_CURSOR) != visible {
-                    tracing::debug!(target: "yiterm::cursor",
+                    tracing::debug!(target: "tenimon::cursor",
                         session_id = %self.log_id, source = "terminal_parser", visible,
                         "Terminal cursor visibility changed");
                 }
                 let cursor = self.term.renderable_content().cursor.point;
-                tracing::trace!(target: "yiterm::cursor",
+                tracing::trace!(target: "tenimon::cursor",
                     session_id = %self.log_id, source = "terminal_parser",
                     revision = self.output_revision, visible,
                     row = cursor.line.0, column = cursor.column.0,
@@ -729,14 +729,14 @@ impl TerminalSession {
                     "Terminal cursor state after PTY output");
             }
             for (mode, enabled) in requests {
-                tracing::debug!(target: "yiterm::mouse",
+                tracing::debug!(target: "tenimon::mouse",
                     session_id = %self.log_id, source = "pty_output",
                     mode, name = mouse::mode_name(mode), enabled,
                     "Mouse mode request"
                 );
             }
             if previous_mode != *self.term.mode() {
-                tracing::debug!(target: "yiterm::mouse",
+                tracing::debug!(target: "tenimon::mouse",
                     session_id = %self.log_id, source = "terminal_parser",
                     previous = ?previous_mode, current = ?self.term.mode(),
                     mouse_reporting = self.term.mode().intersects(TermMode::MOUSE_MODE),
@@ -1078,7 +1078,7 @@ struct TerminalApp {
     error: Option<String>,
     about_open: bool,
     about_licenses: bool,
-    updater: yiterm::update::Controller,
+    updater: tenimon::update::Controller,
     settings_open: bool,
     rename_tab: Option<(u64, String)>,
     share_address: Option<String>,
@@ -1162,8 +1162,8 @@ impl TerminalApp {
         let session =
             TerminalSession::new(&args, logging.warning.as_deref(), None, &shell_settings)?;
         let cursor_settings = settings::load(&path)?;
-        let updater = yiterm::update::Controller::default();
-        let update_failed = matches!(updater.state, yiterm::update::State::Failed(_));
+        let updater = tenimon::update::Controller::default();
+        let update_failed = matches!(updater.state, tenimon::update::State::Failed(_));
         Ok(Self {
             #[cfg(target_os = "linux")]
             profile: profiling::Profile::new(),
@@ -1431,7 +1431,7 @@ impl TerminalApp {
                     self.select_share_connection(0);
                 }
             }
-            Err(error) => self.error = Some(format!("Cannot remove YiTerm connection: {error:#}")),
+            Err(error) => self.error = Some(format!("Cannot remove Tenimon connection: {error:#}")),
         }
     }
 
@@ -1791,9 +1791,9 @@ fn main() -> Result<()> {
         && std::env::args_os().nth(1).as_deref()
             == Some(std::ffi::OsStr::new("--internal-unlock-screen"))
     {
-        let result = yiterm::screen_share::unlock::submit_once(false);
+        let result = tenimon::screen_share::unlock::submit_once(false);
         if let Err(error) = &result {
-            if let Some(failure) = error.downcast_ref::<yiterm::screen_share::unlock::PreparationFailure>() {
+            if let Some(failure) = error.downcast_ref::<tenimon::screen_share::unlock::PreparationFailure>() {
                 eprintln!("Error: {error:#}");
                 std::process::exit(failure.exit_code());
             }
@@ -1807,14 +1807,14 @@ fn main() -> Result<()> {
             == Some(std::ffi::OsStr::new("--internal-virtual-display"))
     {
         unsafe extern "C" {
-            fn yiterm_virtual_display_run() -> i32;
+            fn tenimon_virtual_display_run() -> i32;
         }
-        let code = unsafe { yiterm_virtual_display_run() };
+        let code = unsafe { tenimon_virtual_display_run() };
         anyhow::ensure!(code == 0, "Virtual display owner exited with code {code}");
         return Ok(());
     }
 
-    if let Some(result) = yiterm::update::run_helper_if_requested() {
+    if let Some(result) = tenimon::update::run_helper_if_requested() {
         return result;
     }
     #[cfg(windows)]
@@ -1841,12 +1841,12 @@ fn main() -> Result<()> {
         return direct_share::host::run(address, &args.screen_share);
         #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
         anyhow::bail!(
-            "YiTerm direct sharing requires a macOS, Windows or Linux X11 host ({address})"
+            "Tenimon direct sharing requires a macOS, Windows or Linux X11 host ({address})"
         );
     }
     if args.screen_share.share_screen {
         let _logging = logging::init(args.config.as_deref(), args.log_filter.as_deref())?;
-        let result = yiterm::screen_share::run(&args.screen_share);
+        let result = tenimon::screen_share::run(&args.screen_share);
         if let Err(error) = &result {
             tracing::error!(error = %format!("{error:#}"), "Screen sharing capture failed");
         }
@@ -1887,7 +1887,7 @@ fn windows_clipboard_owner(window: &gpui::Window) -> Result<isize> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
     match HasWindowHandle::window_handle(window)
-        .context("getting the YiTerm window handle for clipboard ownership")?
+        .context("getting the Tenimon window handle for clipboard ownership")?
         .as_raw()
     {
         RawWindowHandle::Win32(handle) => Ok(handle.hwnd.get()),
@@ -1901,7 +1901,7 @@ fn write_windows_clipboard(text: String, owner: isize) -> Result<()> {
 
     let owner = owner as clipboard_win::types::HWND;
     let clipboard = Clipboard::new_attempts_for(owner, 5)
-        .context("opening Windows host clipboard with YiTerm window owner")?;
+        .context("opening Windows host clipboard with Tenimon window owner")?;
     Unicode
         .write_clipboard(&text)
         .context("writing Unicode text to Windows host clipboard")?;

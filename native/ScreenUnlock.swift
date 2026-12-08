@@ -14,7 +14,7 @@ func sessionLockState() -> Int32 {
           (session["kCGSessionLoginDoneKey"] as? Bool) == true else { return -1 }
     return (session["CGSSessionScreenIsLocked"] as? Bool) == true ? 1 : 0
 }
-@_cdecl("yiterm_capture_locked")
+@_cdecl("tenimon_capture_locked")
 public func captureLocked() -> Int32 { sessionLockState() }
 
 private struct UnlockUnavailable: Error {}
@@ -131,7 +131,7 @@ private func coveredLoginWindows() throws -> (pid_t, [AXUIElement]) {
 }
 private func revealUnlockTarget() throws -> UnlockTarget {
     var assertion: IOPMAssertionID = 0
-    guard IOPMAssertionDeclareUserActivity("YiTerm manual unlock" as CFString, kIOPMUserActiveRemote, &assertion) == kIOReturnSuccess else { throw UnlockUnavailable() }
+    guard IOPMAssertionDeclareUserActivity("Tenimon manual unlock" as CFString, kIOPMUserActiveRemote, &assertion) == kIOReturnSuccess else { throw UnlockUnavailable() }
     defer { IOPMAssertionRelease(assertion) }
     // Declaring user activity does not dismiss the screen saver. The first key
     // starts its asynchronous exit, which can hide a field revealed by that same
@@ -170,7 +170,7 @@ private func revealUnlockTarget() throws -> UnlockTarget {
     }
     throw UnlockUnavailable()
 }
-@_cdecl("yiterm_capture_unlock_ready")
+@_cdecl("tenimon_capture_unlock_ready")
 public func captureUnlockReady() -> Int32 {
     let body = { () -> Int32 in
         let state = sessionLockState()
@@ -184,7 +184,7 @@ public func captureUnlockReady() -> Int32 {
 }
 public typealias UnlockCancelled = @convention(c) () -> Int32
 private var unlockAttempts = [TimeInterval]()
-@_cdecl("yiterm_capture_unlock")
+@_cdecl("tenimon_capture_unlock")
 public func captureUnlock(_ bytes: UnsafePointer<UInt8>, _ length: Int, _ cancelled: UnlockCancelled?) -> Int32 {
     guard length > 0, length <= 4096, !UnsafeBufferPointer(start: bytes, count: length).contains(0),
           let password = String(bytes: UnsafeBufferPointer(start: bytes, count: length), encoding: .utf8) else { return -1 }
@@ -201,7 +201,7 @@ public func captureUnlock(_ bytes: UnsafePointer<UInt8>, _ length: Int, _ cancel
             // Keep the display awake throughout password entry/submission and
             // confirmation, rather than releasing the assertion after reveal.
             var assertion: IOPMAssertionID = 0
-            guard IOPMAssertionDeclareUserActivity("YiTerm manual unlock" as CFString,
+            guard IOPMAssertionDeclareUserActivity("Tenimon manual unlock" as CFString,
                 kIOPMUserActiveRemote, &assertion) == kIOReturnSuccess else { return -1 }
             defer { IOPMAssertionRelease(assertion) }
             let original = try revealUnlockTarget()
@@ -256,7 +256,7 @@ final class ScreenSharingActivity {
     private var assertion: IOPMAssertionID = 0
     init() throws {
         guard IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
-            IOPMAssertionLevel(kIOPMAssertionLevelOn), "YiTerm active control session" as CFString,
+            IOPMAssertionLevel(kIOPMAssertionLevelOn), "Tenimon active control session" as CFString,
             &assertion) == kIOReturnSuccess else {
             throw CaptureFailure(message: "Cannot keep the display awake for remote control")
         }
@@ -264,5 +264,5 @@ final class ScreenSharingActivity {
     deinit { IOPMAssertionRelease(assertion) }
 }
 
-@_cdecl("yiterm_clipboard_version")
+@_cdecl("tenimon_clipboard_version")
 public func clipboardVersion() -> UInt64 { UInt64(bitPattern: Int64(NSPasteboard.general.changeCount)) }

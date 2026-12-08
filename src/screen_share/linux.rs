@@ -24,7 +24,7 @@ fn connect() -> Result<(RustConnection, usize)> {
     ensure!(
         !matches!(std::env::var("XDG_SESSION_TYPE").as_deref(), Ok("wayland"))
             && !connection.query_extension(b"XWAYLAND")?.reply()?.present,
-        "Linux YiTerm sharing requires an X11 session. Log in to an Xorg desktop."
+        "Linux Tenimon sharing requires an X11 session. Log in to an Xorg desktop."
     );
     Ok((connection, screen))
 }
@@ -299,7 +299,7 @@ impl X11Desktop {
             b"mate-terminal",
             b"terminator",
             b"xfce4-terminal",
-            b"yiterm",
+            b"tenimon",
         ];
 
         // WM_CLASS belongs to the application window. Keyboard focus can be on a child.

@@ -1,4 +1,4 @@
-module yiterm.local/tailcat
+module tenimon.local/tailcat
 
 go 1.27.4
 

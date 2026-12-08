@@ -2,7 +2,7 @@
 use super::{Listener, Processor, Term};
 use alacritty_terminal::{grid::Dimensions, vte::ansi::Handler};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use yiterm::screen_share::replay::{ReplayStore, SLOTS};
+use tenimon::screen_share::replay::{ReplayStore, SLOTS};
 use std::{
     collections::{BTreeMap, VecDeque},
     io::Read,
@@ -471,7 +471,7 @@ impl Graphics {
                     // cursor. Resume buffering only after the command completes.
                     let synchronized = parser.sync_timeout().sync_timeout().is_some();
                     if synchronized {
-                        tracing::debug!(target: "yiterm::graphics",
+                        tracing::debug!(target: "tenimon::graphics",
                             buffered_bytes = parser.sync_bytes_count(),
                             "Apply synchronized VT output before Kitty command");
                         parser.stop_sync(term);
@@ -926,7 +926,7 @@ impl Graphics {
             canvas,
         };
         let [width, height] = self.extent(&placement);
-        tracing::debug!(target: "yiterm::graphics", image = id, placement = pid,
+        tracing::debug!(target: "tenimon::graphics", image = id, placement = pid,
             row = term.grid().cursor.point.line.0, column = term.grid().cursor.point.column.0,
             cols, rows, width, height, cursor_policy = get(c, b'C', 0),
             cell_width = self.cell[0], cell_height = self.cell[1], scale = self.scale,

@@ -164,7 +164,7 @@ impl TerminalSession {
             && self.term.grid().display_offset() == 0;
         let response = ui.interact(rect, ui.id().with("context-menu"), egui::Sense::click());
         if response.secondary_clicked() && !report_mouse {
-            tracing::debug!(target: "yiterm::mouse",
+            tracing::debug!(target: "tenimon::mouse",
                 session_id = %self.log_id, shift = ctx.input(|i| i.modifiers.shift),
                 mode = ?self.term.mode(), display_offset = self.term.grid().display_offset(),
                 action = "open_context_menu", "Terminal context menu requested"
@@ -337,7 +337,7 @@ impl TerminalSession {
                     delta,
                     modifiers,
                 } => {
-                    tracing::trace!(target: "yiterm::mouse", "wheel unit={unit:?} delta={} report={report_mouse}", delta.y);
+                    tracing::trace!(target: "tenimon::mouse", "wheel unit={unit:?} delta={} report={report_mouse}", delta.y);
                     if !report_mouse || modifiers.shift || delta.y == 0.0 {
                         continue;
                     }
@@ -395,7 +395,7 @@ impl TerminalSession {
                     }
                     let tracked = self.mouse_button == Some(button);
                     if pressed && rect.contains(pos) {
-                        tracing::debug!(target: "yiterm::mouse",
+                        tracing::debug!(target: "tenimon::mouse",
                             session_id = %self.log_id, ?button, shift = modifiers.shift,
                             mode = ?self.term.mode(), display_offset = offset,
                             has_selection = self.term.selection.as_ref().is_some_and(|s| !s.is_empty()),
@@ -426,7 +426,7 @@ impl TerminalSession {
                             continue;
                         }
                     }
-                    tracing::trace!(target: "yiterm::mouse", "button={button:?} pressed={pressed} report={report_mouse} inside={} shift={} offset={} pos={pos:?} rect={rect:?} cell={cell:?} mode={mouse_mode:?}", rect.contains(pos), modifiers.shift, self.term.grid().display_offset());
+                    tracing::trace!(target: "tenimon::mouse", "button={button:?} pressed={pressed} report={report_mouse} inside={} shift={} offset={} pos={pos:?} rect={rect:?} cell={cell:?} mode={mouse_mode:?}", rect.contains(pos), modifiers.shift, self.term.grid().display_offset());
                     if report_mouse
                         && (rect.contains(pos) || (!pressed && tracked))
                         && let Some(code) = mouse_button_code(button)
@@ -836,7 +836,7 @@ impl TerminalTab {
 
 // Sending even an unchanged viewport title requests another egui repaint.
 fn update_window_title(ctx: &egui::Context, previous: &mut String, title: &str) {
-    let title = format!("yiterm — {title}");
+    let title = format!("tenimon — {title}");
     if *previous != title {
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
         *previous = title;
@@ -908,7 +908,7 @@ impl eframe::App for TerminalApp {
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.updater.poll();
-        if matches!(self.updater.state, yiterm::update::State::Restarting) {
+        if matches!(self.updater.state, tenimon::update::State::Restarting) {
             for tab in &mut self.tabs {
                 for pane in &mut tab.panes {
                     pane.close_transport();
@@ -924,7 +924,7 @@ impl eframe::App for TerminalApp {
             .is_some_and(direct_share::host::Host::is_finished)
         {
             self.share_host = None;
-            self.error = Some("YiTerm sharing stopped. See the log for details.".into());
+            self.error = Some("Tenimon sharing stopped. See the log for details.".into());
         }
         let profile_start = self.profile.as_ref().map(|_| Instant::now());
         ctx.set_visuals(self.theme.visuals());
@@ -1055,7 +1055,7 @@ impl eframe::App for TerminalApp {
                     }
                 });
                 ui.menu_button("Tools", |ui| {
-                    if ui.button("Connect to YiTerm…").clicked() {
+                    if ui.button("Connect to Tenimon…").clicked() {
                         self.share_host_dialog = false;
                         self.begin_connect_share();
                         share_started = true;
@@ -1067,13 +1067,13 @@ impl eframe::App for TerminalApp {
                     }
                     if let Some(host) = &self.share_host {
                         if ui
-                            .button(format!("Stop YiTerm Sharing ({})", host.address))
+                            .button(format!("Stop Tenimon Sharing ({})", host.address))
                             .clicked()
                         {
                             self.share_host = None;
                             ui.close();
                         }
-                    } else if ui.button("Start YiTerm Sharing…").clicked() {
+                    } else if ui.button("Start Tenimon Sharing…").clicked() {
                         self.share_host_dialog = true;
                         self.error = None;
                         self.share_address = Some("0.0.0.0:9443".into());
@@ -1350,9 +1350,9 @@ impl eframe::App for TerminalApp {
         if let Some(address) = &mut self.share_address {
             let hosting = self.share_host_dialog;
             let title = if hosting {
-                "Start YiTerm Sharing"
+                "Start Tenimon Sharing"
             } else {
-                "Connect to YiTerm"
+                "Connect to Tenimon"
             };
             let modal = egui::Modal::new(egui::Id::new(title)).show(ctx, |ui| {
                 ui.set_width(if hosting { 400.0 } else { 650.0 });
@@ -1497,7 +1497,7 @@ impl eframe::App for TerminalApp {
                     match host.pairing.status() {
                         direct_share::pairing::Status::Disabled => { ui.label("tenimon-tailcat is disabled in Settings → Terminal. Connect directly using the sharing address."); }
                         direct_share::pairing::Status::Starting => { ui.label("Preparing encrypted connection…"); }
-                        direct_share::pairing::Status::Failed => { ui.label("Code unavailable. Check your network and install tenimon-tailcat beside YiTerm."); }
+                        direct_share::pairing::Status::Failed => { ui.label("Code unavailable. Check your network and install tenimon-tailcat beside Tenimon."); }
                         direct_share::pairing::Status::Ready(code) => {
                             egui::Frame::new().fill(egui::Color32::WHITE).inner_margin(8.0).corner_radius(8.0).show(ui, |ui| {
                                 ui.image((code.texture(ctx), egui::Vec2::splat(code.display_size())));
@@ -2287,9 +2287,9 @@ fn show_settings(
 fn show_about(
     ctx: &egui::Context,
     licenses: &mut bool,
-    updater: &mut yiterm::update::Controller,
+    updater: &mut tenimon::update::Controller,
 ) -> egui::ModalResponse<bool> {
-    egui::Modal::new(egui::Id::new("about-yiterm")).show(ctx, |ui| {
+    egui::Modal::new(egui::Id::new("about-tenimon")).show(ctx, |ui| {
         ui.set_width(360.0);
         ui.vertical_centered(|ui| {
             ui.add_space(18.0);
@@ -2298,7 +2298,7 @@ fn show_about(
             // accesses the context again and must not run inside data_mut.
             let cached_icon = ctx.data_mut(|data| data.get_temp::<egui::TextureHandle>(icon_id));
             let icon = cached_icon.unwrap_or_else(|| {
-                let image = image::load_from_memory(include_bytes!("../assets/icons/yiterm.png"))
+                let image = image::load_from_memory(include_bytes!("../assets/icons/tenimon.png"))
                     .expect("embedded application icon")
                     .into_rgba8();
                 let texture = ctx.load_texture(
@@ -2314,13 +2314,13 @@ fn show_about(
             });
             ui.image((icon.id(), Vec2::splat(88.0)));
             ui.add_space(12.0);
-            ui.label(egui::RichText::new("YiTerm").size(28.0).strong());
+            ui.label(egui::RichText::new("Tenimon").size(28.0).strong());
             ui.add_space(8.0);
             ui.label("A lightweight terminal for");
             ui.label("macOS, Windows and Linux.");
             ui.add_space(20.0);
             ui.label(format!("Version  {}", env!("CARGO_PKG_VERSION")));
-            if let Some(revision) = option_env!("YITERM_BUILD_REV") {
+            if let Some(revision) = option_env!("TENIMON_BUILD_REV") {
                 let short = revision.get(..8).unwrap_or(revision);
                 ui.allocate_ui_with_layout(
                     Vec2::new(ui.available_width(), ui.spacing().interact_size.y),
@@ -2330,7 +2330,7 @@ fn show_about(
                         ui.label("Commit");
                         ui.hyperlink_to(
                             short,
-                            format!("https://github.com/wynemo/yiterm/commit/{revision}"),
+                            format!("https://github.com/wynemo/tenimon-desktop/commit/{revision}"),
                         );
                     },
                 );
@@ -2345,10 +2345,10 @@ fn show_about(
                 |ui| {
                     ui.hyperlink_to(
                         "Docs",
-                        "https://github.com/wynemo/yiterm/blob/main/TECHNICAL.md",
+                        "https://github.com/wynemo/tenimon-desktop/blob/main/TECHNICAL.md",
                     );
                     ui.separator();
-                    ui.hyperlink_to("GitHub", "https://github.com/wynemo/yiterm");
+                    ui.hyperlink_to("GitHub", "https://github.com/wynemo/tenimon-desktop");
                     ui.separator();
                     if ui.button("Licenses").clicked() {
                         *licenses = !*licenses;
@@ -2501,7 +2501,7 @@ fn selection_point(
 
 fn key_bytes(key: Key, modifiers: egui::Modifiers, app_cursor: bool) -> Option<Vec<u8>> {
     if modifiers.ctrl && key == Key::Space {
-        return Some(yiterm::keyboard::modified(
+        return Some(tenimon::keyboard::modified(
             vec![0],
             modifiers.shift,
             modifiers.alt,
@@ -2550,7 +2550,7 @@ fn key_bytes(key: Key, modifiers: egui::Modifiers, app_cursor: bool) -> Option<V
         Key::F12 => "\x1b[24~".into(),
         _ => return None,
     };
-    Some(yiterm::keyboard::modified(
+    Some(tenimon::keyboard::modified(
         text.into_bytes(),
         modifiers.shift,
         modifiers.alt,
@@ -2560,13 +2560,13 @@ fn key_bytes(key: Key, modifiers: egui::Modifiers, app_cursor: bool) -> Option<V
 
 pub(super) fn run(app: TerminalApp) -> Result<()> {
     eframe::run_native(
-        "yiterm",
+        "tenimon",
         eframe::NativeOptions {
             viewport: egui::ViewportBuilder::default()
-                .with_app_id("yiterm")
+                .with_app_id("tenimon")
                 .with_inner_size([960.0, 640.0])
                 .with_icon(eframe::icon_data::from_png_bytes(include_bytes!(
-                    "../assets/icons/yiterm.png"
+                    "../assets/icons/tenimon.png"
                 ))?),
             // Terminal colors are flat; per-pixel gradient dithering wastes
             // substantial CPU when Mesa renders the window in software.
@@ -2579,7 +2579,7 @@ pub(super) fn run(app: TerminalApp) -> Result<()> {
                     use eframe::glow::HasContext;
                     // eframe has made this GL context current for app creation.
                     unsafe {
-                        tracing::info!(target: "yiterm::profile",
+                        tracing::info!(target: "tenimon::profile",
                             vendor = %gl.get_parameter_string(eframe::glow::VENDOR),
                             renderer = %gl.get_parameter_string(eframe::glow::RENDERER),
                             version = %gl.get_parameter_string(eframe::glow::VERSION),

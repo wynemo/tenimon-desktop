@@ -9,14 +9,14 @@
 
 // Runtime-checked CoreGraphics SPI, following Cindy's standalone display owner.
 // The virtual display owns the mirrored desktop; the original main follows it.
-@interface NSObject (YiTermVirtualDisplayAPI)
+@interface NSObject (TenimonVirtualDisplayAPI)
 - (id)initWithDescriptor:(id)descriptor;
 - (id)initWithWidth:(unsigned int)width height:(unsigned int)height refreshRate:(double)rate;
 - (BOOL)applySettings:(id)settings;
 - (unsigned int)displayID;
 @end
 
-@interface YiTermVirtualDesktop : NSObject
+@interface TenimonVirtualDesktop : NSObject
 @property(nonatomic, strong) id display;
 @property(nonatomic, strong) NSArray<NSNumber *> *existing;
 @property(nonatomic, strong) NSArray<NSDictionary *> *originalLayout;
@@ -40,10 +40,10 @@
 @property(nonatomic) uint32_t selectedHeight;
 @property(nonatomic, copy) NSString *stage;
 @end
-@implementation YiTermVirtualDesktop
+@implementation TenimonVirtualDesktop
 @end
 
-static YiTermVirtualDesktop *owner;
+static TenimonVirtualDesktop *owner;
 static dispatch_source_t termination;
 static dispatch_source_t interrupt;
 static uint32_t serialSeed;
@@ -82,7 +82,7 @@ static void releaseDisplay(void) {
             else CGCancelDisplayConfiguration(configuration);
         }
         if (error != kCGErrorSuccess)
-            fprintf(stderr, "YiTerm: could not restore original display %u: error=%d\n", owner.originalMain, (int)error);
+            fprintf(stderr, "Tenimon: could not restore original display %u: error=%d\n", owner.originalMain, (int)error);
     }
     owner.display = nil;
 }
@@ -96,7 +96,7 @@ static void cleanup(void) {
 
 static void fail(NSString *stage) {
     owner.stage = stage;
-    fprintf(stderr, "YiTerm virtual display failed: stage=%s error=%d id=%u\n",
+    fprintf(stderr, "Tenimon virtual display failed: stage=%s error=%d id=%u\n",
             stage.UTF8String, (int)owner.lastError, owner.identifier);
     owner.busy = NO;
     if (owner.initial) releaseDisplay();
@@ -177,10 +177,10 @@ static void complete(CGDirectDisplayID display, BOOL approximate) {
         ? (unsigned int)MAX(1, CGDisplayModeGetPixelWidth(mode) / CGDisplayModeGetWidth(mode)) : 1;
     if (mode) CGDisplayModeRelease(mode);
     if (approximate) {
-        fprintf(stderr, "YiTerm: requested virtual desktop %ux%u; using supported %.0fx%.0f at %ux\n",
+        fprintf(stderr, "Tenimon: requested virtual desktop %ux%u; using supported %.0fx%.0f at %ux\n",
                 owner.width, owner.height, bounds.size.width, bounds.size.height, density);
     }
-    fprintf(stderr, "YiTerm: virtual mirror source=%u original-main=%u follower-of=%u pixels=%zux%zu\n",
+    fprintf(stderr, "Tenimon: virtual mirror source=%u original-main=%u follower-of=%u pixels=%zux%zu\n",
             display, owner.originalMain, CGDisplayMirrorsDisplay(owner.originalMain),
             CGDisplayPixelsWide(display), CGDisplayPixelsHigh(display));
     owner.busy = NO;
@@ -189,7 +189,7 @@ static void complete(CGDirectDisplayID display, BOOL approximate) {
 
 static BOOL createDisplay(void) {
     id descriptor = [NSClassFromString(@"CGVirtualDisplayDescriptor") new];
-    [descriptor setValue:@"YiTerm iPad Desktop" forKey:@"name"];
+    [descriptor setValue:@"Tenimon iPad Desktop" forKey:@"name"];
     [descriptor setValue:@3840 forKey:@"maxPixelsWide"];
     [descriptor setValue:@3840 forKey:@"maxPixelsHigh"];
     [descriptor setValue:@0x5949 forKey:@"vendorID"];
@@ -364,13 +364,13 @@ static void pollDisplay(void) {
                 owner.lastModeAttempt = 0;
                 owner.density = 1;
                 releaseDisplay();
-                fprintf(stderr, "YiTerm: retrying virtual display registration at 1x\n");
+                fprintf(stderr, "Tenimon: retrying virtual display registration at 1x\n");
                 if (!createDisplay()) { fail(@"1x virtual display creation failed"); return; }
                 owner.stage = @"waiting for 1x virtual display registration";
                 owner.deadline = CFAbsoluteTimeGetCurrent() + 4.0;
             } else {
                 CGRect bounds = CGDisplayBounds(display);
-                fprintf(stderr, "YiTerm virtual display registration: id=%u registered=%d bounds=%.0fx%.0f expected=%ux%u\n",
+                fprintf(stderr, "Tenimon virtual display registration: id=%u registered=%d bounds=%.0fx%.0f expected=%ux%u\n",
                         display, (int)registered(display), bounds.size.width, bounds.size.height, owner.width, owner.height);
                 fail(owner.stage); return;
             }
@@ -379,7 +379,7 @@ static void pollDisplay(void) {
         // inside a synchronous network-thread/main-thread call.
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ pollDisplay(); });
     } @catch (NSException *exception) {
-        fprintf(stderr, "YiTerm virtual display exception: %s: %s\n", exception.name.UTF8String, exception.reason.UTF8String);
+        fprintf(stderr, "Tenimon virtual display exception: %s: %s\n", exception.name.UTF8String, exception.reason.UTF8String);
         fail(@"CoreGraphics virtual display exception");
     }
 }
@@ -409,7 +409,7 @@ static void request(NSDictionary *command) {
             CGError error = CGGetOnlineDisplayList(128, ids, &count);
             if (error != kCGErrorSuccess || count == 0) {
                 owner.lastError = error;
-                fprintf(stderr, "YiTerm display enumeration: error=%d online=%u main=%u uid=%u\n",
+                fprintf(stderr, "Tenimon display enumeration: error=%d online=%u main=%u uid=%u\n",
                         (int)error, count, CGMainDisplayID(), (unsigned int)getuid());
                 fail(@"no online source display; check the logged-in Mac console session"); return;
             }
@@ -437,13 +437,13 @@ static void request(NSDictionary *command) {
             originalSourceMode = owner.headless ? NULL : CGDisplayCopyDisplayMode(owner.originalMain);
             if (!owner.headless && !originalSourceMode) { fail(@"cannot save original main display mode"); return; }
             owner.density = scale >= 150 ? 2 : 1;
-            if (owner.headless) fprintf(stderr, "YiTerm: headless macOS placeholder; owned virtual display may be primary\n");
+            if (owner.headless) fprintf(stderr, "Tenimon: headless macOS placeholder; owned virtual display may be primary\n");
         }
         // Keyboard/toolbar layout can temporarily report a 320-point viewport.
         // A macOS desktop must remain large enough for normal application UI.
         owner.width = MAX(800, w); owner.height = MAX(600, h);
         if (owner.width != w || owner.height != h)
-            fprintf(stderr, "YiTerm: viewer %ux%u uses minimum virtual desktop %ux%u\n", w, h, owner.width, owner.height);
+            fprintf(stderr, "Tenimon: viewer %ux%u uses minimum virtual desktop %ux%u\n", w, h, owner.width, owner.height);
         owner.lastModeAttempt = 0;
         owner.choseNearest = NO;
         owner.mirrorConfigurationPending = NO;
@@ -453,14 +453,14 @@ static void request(NSDictionary *command) {
         owner.deadline = CFAbsoluteTimeGetCurrent() + 4.0;
         dispatch_async(dispatch_get_main_queue(), ^{ pollDisplay(); });
     } @catch (NSException *exception) {
-        fprintf(stderr, "YiTerm virtual display exception: %s: %s\n", exception.name.UTF8String, exception.reason.UTF8String);
+        fprintf(stderr, "Tenimon virtual display exception: %s: %s\n", exception.name.UTF8String, exception.reason.UTF8String);
         fail(@"invalid virtual display request or unsupported interface");
     }
 }
 
-int yiterm_virtual_display_run(void) {
+int tenimon_virtual_display_run(void) {
     @autoreleasepool {
-        owner = [YiTermVirtualDesktop new];
+        owner = [TenimonVirtualDesktop new];
         signal(SIGPIPE, SIG_IGN);
         signal(SIGTERM, SIG_IGN); signal(SIGINT, SIG_IGN);
         termination = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGTERM, 0, dispatch_get_main_queue());

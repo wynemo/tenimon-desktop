@@ -19,7 +19,7 @@ static DESTINATION: OnceLock<Vec<(&'static str, String)>> = OnceLock::new();
 
 /// Applied to the terminal shell so typed SSH shims inherit the GUI's logger.
 pub fn child_environment() -> Vec<(&'static str, String)> {
-    let mut environment = vec![("YITERM_LOG_CHILD", "1".into())];
+    let mut environment = vec![("TENIMON_LOG_CHILD", "1".into())];
     if let Some(destination) = DESTINATION.get() {
         environment.extend(destination.clone());
     }
@@ -38,18 +38,18 @@ impl Server {
         let address = listener.local_addr()?;
         let token = uuid::Uuid::new_v4().to_string();
         let environment = vec![
-            ("YITERM_LOG_RELAY", address.to_string()),
-            ("YITERM_LOG_TOKEN", token.clone()),
+            ("TENIMON_LOG_RELAY", address.to_string()),
+            ("TENIMON_LOG_TOKEN", token.clone()),
             (
-                "YITERM_LOG_DIRECTORY",
+                "TENIMON_LOG_DIRECTORY",
                 directory.to_string_lossy().into_owned(),
             ),
-            ("YITERM_LOG", filter.to_owned()),
+            ("TENIMON_LOG", filter.to_owned()),
         ];
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = stop.clone();
         let worker = thread::Builder::new()
-            .name("yiterm-log-relay".into())
+            .name("tenimon-log-relay".into())
             .spawn(move || {
                 while !stopped.load(Ordering::Acquire) {
                     match listener.accept() {
@@ -109,13 +109,13 @@ pub(super) struct Client {
 }
 
 pub(super) fn client_from_environment() -> Result<Option<Client>> {
-    let Ok(address) = std::env::var("YITERM_LOG_RELAY") else {
+    let Ok(address) = std::env::var("TENIMON_LOG_RELAY") else {
         // File logging is disabled in the GUI; the shim must not create a file.
         return Ok(None);
     };
     let address: SocketAddr = address.parse().context("Invalid log relay address")?;
     ensure!(address.ip().is_loopback(), "Log relay must be on loopback");
-    let token = std::env::var("YITERM_LOG_TOKEN").context("Missing log relay token")?;
+    let token = std::env::var("TENIMON_LOG_TOKEN").context("Missing log relay token")?;
     let mut client = Client { address, token };
     client.write(b"").context("Connecting to GUI log relay")?;
     Ok(Some(client))

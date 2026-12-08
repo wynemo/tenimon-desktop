@@ -192,7 +192,7 @@ impl Decoder {
                     }
                     continue;
                 }
-                // YiTerm display metadata travels inside the existing bounded input
+                // Tenimon display metadata travels inside the existing bounded input
                 // channel. Older peers discard this private CSI without typing it.
                 if final_byte == b't' && text.starts_with("?9003;") {
                     #[cfg(windows)]

@@ -8,8 +8,8 @@ yum install -y libX11-devel libXcursor-devel libXi-devel libXrandr-devel \
   mesa-dri-drivers
 export PATH="$CARGO_HOME/bin:/opt/python/cp313-cp313/bin:$PATH"
 if ! command -v rustup >/dev/null; then
-  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/yiterm-rustup.sh
-  sh /tmp/yiterm-rustup.sh -y --profile minimal --default-toolchain none
+  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/tenimon-rustup.sh
+  sh /tmp/tenimon-rustup.sh -y --profile minimal --default-toolchain none
 fi
 rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
 rustup default "$RUST_TOOLCHAIN"

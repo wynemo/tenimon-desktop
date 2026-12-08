@@ -1076,7 +1076,7 @@ impl Controller {
             let (tx, rx) = mpsc::sync_channel::<Job>(1);
             let replies = self.replies.take().unwrap();
             thread::Builder::new()
-                .name("yiterm-git".into())
+                .name("tenimon-git".into())
                 .spawn(move || {
                     while let Ok(job) = rx.recv() {
                         if !matches!(job.work, Work::Action(_))

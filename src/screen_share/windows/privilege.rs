@@ -272,7 +272,7 @@ pub fn launch(
 ) -> Result<SharingProcess> {
     ensure!(
         elevated()?,
-        "请以管理员身份启动 YiTerm，以启用 Windows 锁屏解锁"
+        "请以管理员身份启动 Tenimon，以启用 Windows 锁屏解锁"
     );
     let process = std::thread::spawn(move || -> Result<SharingProcess> {
         let _identity = ThreadIdentity::enter()?;
@@ -294,13 +294,13 @@ pub fn launch(
         for (key, value) in std::env::vars_os() {
             if !key
                 .to_string_lossy()
-                .eq_ignore_ascii_case("YITERM_SHARE_IDENTITY_DIR")
+                .eq_ignore_ascii_case("TENIMON_SHARE_IDENTITY_DIR")
             {
                 environment.insert(key, value);
             }
         }
         environment.insert(
-            "YITERM_SHARE_IDENTITY_DIR".into(),
+            "TENIMON_SHARE_IDENTITY_DIR".into(),
             identity_dir.into_os_string(),
         );
         let mut environment: Vec<_> = environment.into_iter().collect();

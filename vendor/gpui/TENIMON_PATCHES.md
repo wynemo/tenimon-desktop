@@ -1,4 +1,4 @@
-# YiTerm GPUI patch
+# Tenimon GPUI patch
 
 Base: crates.io `gpui` 0.2.2 (Apache-2.0).
 

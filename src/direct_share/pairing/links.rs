@@ -1,5 +1,5 @@
-//! Private, leased exports of the links currently shown by running YiTerm hosts.
-use anyhow::{Context, Result, bail, ensure};
+//! Private, leased exports of the links currently shown by running Tenimon hosts.
+use anyhow::{Result, bail, ensure};
 use std::{
     fs::{self, File, OpenOptions, TryLockError},
     io::Read,
@@ -13,9 +13,7 @@ struct Record {
 }
 
 fn directory() -> Result<PathBuf> {
-    let path = directories::ProjectDirs::from("", "", "yiterm")
-        .context("Cannot locate YiTerm data directory")?
-        .data_local_dir()
+    let path = crate::logging::data_directory()?
         .join("sharing-links");
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true);
@@ -118,7 +116,7 @@ pub(super) fn current(port: Option<u16>) -> Result<String> {
     }
     match records.len() {
         0 => bail!(
-            "No active connection link. Start screen sharing in YiTerm and wait for its QR code, then run this command again."
+            "No active connection link. Start screen sharing in Tenimon and wait for its QR code, then run this command again."
         ),
         1 => Ok(records.remove(0).url),
         _ => {

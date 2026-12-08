@@ -9,10 +9,7 @@ pub(super) struct Bookmark {
 }
 
 fn path() -> anyhow::Result<PathBuf> {
-    Ok(directories::BaseDirs::new()
-        .context("Cannot locate local browser data directory")?
-        .data_local_dir()
-        .join("yiterm/browser/bookmarks.json"))
+    Ok(tenimon::logging::browser_directory()?.join("bookmarks.json"))
 }
 
 pub(super) fn load() -> anyhow::Result<Vec<Bookmark>> {

@@ -1,4 +1,4 @@
-// tenimon-tailcat exposes exactly one local YiTerm TLS port. The parent owns
+// tenimon-tailcat exposes exactly one local Tenimon TLS port. The parent owns
 // its lifetime via stdin; stdout is a single private JSON readiness message.
 package main
 
@@ -21,7 +21,7 @@ import (
 )
 
 func main() {
-	port := flag.Int("port", 0, "Local YiTerm TLS port")
+	port := flag.Int("port", 0, "Local Tenimon TLS port")
 	flag.Parse()
 	if *port < 1 || *port > 65535 {
 		os.Exit(2)

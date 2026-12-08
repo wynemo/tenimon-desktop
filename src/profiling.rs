@@ -13,7 +13,7 @@ static PTY_BYTES: AtomicU64 = AtomicU64::new(0);
 static PTY_READS: AtomicU64 = AtomicU64::new(0);
 
 pub fn enabled() -> bool {
-    *ENABLED.get_or_init(|| std::env::var("YITERM_PROFILE").is_ok_and(|v| v == "1"))
+    *ENABLED.get_or_init(|| std::env::var("TENIMON_PROFILE").is_ok_and(|v| v == "1"))
 }
 
 pub fn pty_read(bytes: usize) {
@@ -54,8 +54,8 @@ impl Profile {
             renders: 0,
         };
         profile.refresh_cpu();
-        tracing::info!(target: "yiterm::profile", version = env!("CARGO_PKG_VERSION"),
-            build = option_env!("YITERM_BUILD_REV").unwrap_or("local"),
+        tracing::info!(target: "tenimon::profile", version = env!("CARGO_PKG_VERSION"),
+            build = option_env!("TENIMON_BUILD_REV").unwrap_or("local"),
             os = std::env::consts::OS, arch = std::env::consts::ARCH,
             "Profiling enabled; aggregate interval 5 seconds");
         profile
@@ -92,7 +92,7 @@ impl Profile {
         }
         let cpu = self.refresh_cpu();
         let logical_cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
-        tracing::info!(target: "yiterm::profile",
+        tracing::info!(target: "tenimon::profile",
             interval_s = elapsed, pumps = self.pumps, renders = self.renders, renders_per_s = self.renders as f64 / elapsed,
             process_cpu_core_percent = ?cpu, logical_cpus,
             update_total_ms = self.update_ms, update_max_ms = self.max_update_ms,

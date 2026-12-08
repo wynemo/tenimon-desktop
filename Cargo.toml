@@ -5,7 +5,7 @@ edition = "2024"
 default-run = "tenimon"
 
 [lib]
-name = "yiterm"
+name = "tenimon"
 
 [[bin]]
 name = "tenimon"

@@ -205,17 +205,17 @@ mod macos {
     type FrameCallback =
         unsafe extern "C" fn(*const u8, usize, i32, i32, *const libc::c_char, *mut libc::c_void);
     unsafe extern "C" {
-        fn yiterm_capture_run(
+        fn tenimon_capture_run(
             argc: i32,
             argv: *const *const libc::c_char,
             callback: Option<FrameCallback>,
             context: *mut libc::c_void,
         ) -> i32;
-        fn yiterm_capture_stop();
-        fn yiterm_capture_resize_desktop(w: i32, h: i32, scale: i32);
-        fn yiterm_capture_pointer(x: f64, y: f64, button: i32, phase: i32, modifiers: i32);
-        fn yiterm_capture_key(code: u32, modifiers: u32);
-        fn yiterm_capture_text(bytes: *const u8, len: usize);
+        fn tenimon_capture_stop();
+        fn tenimon_capture_resize_desktop(w: i32, h: i32, scale: i32);
+        fn tenimon_capture_pointer(x: f64, y: f64, button: i32, phase: i32, modifiers: i32);
+        fn tenimon_capture_key(code: u32, modifiers: u32);
+        fn tenimon_capture_text(bytes: *const u8, len: usize);
     }
     unsafe extern "C" fn captured(
         data: *const u8,
@@ -291,7 +291,7 @@ mod macos {
                 args.extend([flag.to_owned(), value.to_string()]);
             }
         }
-        if let Some(id) = std::env::var_os("YITERM_VIRTUAL_DISPLAY_ID") {
+        if let Some(id) = std::env::var_os("TENIMON_VIRTUAL_DISPLAY_ID") {
             let id = id.to_str().and_then(|s| s.parse::<u32>().ok())
                 .filter(|id| *id != 0).ok_or_else(|| anyhow::anyhow!("Invalid virtual display identity"))?;
             args.extend(["--virtual-display-id".into(), id.to_string()]);
@@ -323,14 +323,14 @@ mod macos {
                 Some(scope.spawn(move || {
                     let result = render(o, latest);
                     unsafe {
-                        yiterm_capture_stop();
+                        tenimon_capture_stop();
                     }
                     result
                 }))
             };
             // This is the original process main thread, not a spawned executable.
             let status = unsafe {
-                yiterm_capture_run(
+                tenimon_capture_run(
                     pointers.len() as i32,
                     pointers.as_ptr(),
                     Some(captured),
@@ -436,21 +436,21 @@ mod macos {
                                     }
                                 }
                                 Event::Text(text) | Event::Paste(text) if control => unsafe {
-                                    yiterm_capture_text(text.as_ptr(), text.len());
+                                    tenimon_capture_text(text.as_ptr(), text.len());
                                 },
                                 Event::Key(code, mods) if control => unsafe {
-                                    yiterm_capture_key(code, mods);
+                                    tenimon_capture_key(code, mods);
                                 },
                                 Event::Focus(focused) => {
                                     v.lock().unwrap().focused = focused;
                                     if !focused {
                                         unsafe {
-                                            yiterm_capture_pointer(0., 0., 0, 3, 0);
+                                            tenimon_capture_pointer(0., 0., 0, 3, 0);
                                         }
                                     }
                                 }
                                 Event::DesktopSize(w, h, scale) => unsafe {
-                                    yiterm_capture_resize_desktop(w as i32, h as i32, scale as i32);
+                                    tenimon_capture_resize_desktop(w as i32, h as i32, scale as i32);
                                 },
                                 Event::FrameAcknowledged(sequence) => {
                                     let mut view = v.lock().unwrap();
@@ -562,7 +562,7 @@ mod macos {
                                                         && local_y < h))
                                             {
                                                 unsafe {
-                                                    yiterm_capture_pointer(
+                                                    tenimon_capture_pointer(
                                                         (local_x / w).clamp(0., 0.999999),
                                                         (local_y / h).clamp(0., 0.999999),
                                                         wheel.unwrap_or((button & 3) as i32),
@@ -597,7 +597,7 @@ mod macos {
                 let _ = worker.join();
             }
             unsafe {
-                yiterm_capture_pointer(0., 0., 0, 3, 0);
+                tenimon_capture_pointer(0., 0., 0, 3, 0);
             }
         }
     }

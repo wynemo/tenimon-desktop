@@ -65,7 +65,7 @@ fn workers() -> &'static mpsc::SyncSender<Job> {
         for index in 0..2 {
             let rx = rx.clone();
             std::thread::Builder::new()
-                .name(format!("yiterm-files-{index}"))
+                .name(format!("tenimon-files-{index}"))
                 .spawn(move || {
                     loop {
                         let Ok(job) = rx.lock().unwrap().recv() else {

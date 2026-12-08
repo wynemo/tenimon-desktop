@@ -71,7 +71,7 @@ pub fn save_base64_png(text: &str) -> Result<Option<PathBuf>> {
 }
 
 fn save_png(image: image::DynamicImage) -> Result<PathBuf> {
-    let path = std::env::temp_dir().join(format!("yiterm-drop-{}.png", uuid::Uuid::new_v4()));
+    let path = std::env::temp_dir().join(format!("tenimon-drop-{}.png", uuid::Uuid::new_v4()));
     // Create exclusively; on Unix keep clipboard contents private.
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);

@@ -103,15 +103,15 @@ def prepare_macos_bundle(binary: Path, version: str, directory: Path) -> Path:
     shutil.copy2(binary.parent / "tenimon-tailcat", contents / "MacOS/tenimon-tailcat")
     (contents / "MacOS/tenimon-tailcat").chmod(0o755)
     (contents / "MacOS/tenimon").chmod(0o755)
-    shutil.copy2(ROOT / "assets/icons/yiterm.icns", contents / "Resources/yiterm.icns")
+    shutil.copy2(ROOT / "assets/icons/tenimon.icns", contents / "Resources/tenimon.icns")
     shutil.copy2(ROOT / "licenses/tailcat-NOTICES.txt", contents / "Resources/tailcat-NOTICES.txt")
     with (contents / "Info.plist").open("wb") as output:
         plistlib.dump({
             "CFBundleName": "tenimon",
             "CFBundleDisplayName": "tenimon",
-            "CFBundleIdentifier": "io.github.wynemo.yiterm",
+            "CFBundleIdentifier": "io.github.wynemo.tenimon",
             "CFBundleExecutable": "tenimon",
-            "CFBundleIconFile": "yiterm.icns",
+            "CFBundleIconFile": "tenimon.icns",
             "CFBundlePackageType": "APPL",
             "CFBundleShortVersionString": version,
             "CFBundleVersion": version,
@@ -157,7 +157,7 @@ def main() -> None:
     if args.target == "x86_64-unknown-linux-gnu":
         files.extend([
             (ROOT / "scripts/install_linux_desktop.sh", f"{name}/install-desktop.sh"),
-            (ROOT / "assets/icons/yiterm.png", f"{name}/tenimon.png"),
+            (ROOT / "assets/icons/tenimon.png", f"{name}/tenimon.png"),
             (ROOT / "vendor/glutin/LICENSE", f"{name}/licenses/glutin/LICENSE"),
             (ROOT / "vendor/eframe/LICENSE-MIT", f"{name}/licenses/eframe/LICENSE-MIT"),
             (ROOT / "vendor/eframe/LICENSE-APACHE", f"{name}/licenses/eframe/LICENSE-APACHE"),
@@ -186,7 +186,7 @@ def main() -> None:
                 package.writestr(f"{name}/{filename}", content)
     else:
         archive = output / f"{name}.tar.gz"
-        with tempfile.TemporaryDirectory(prefix="yiterm-package-") as temporary:
+        with tempfile.TemporaryDirectory(prefix="tenimon-package-") as temporary:
             if args.target == "aarch64-apple-darwin":
                 app = prepare_macos_bundle(binary, version, Path(temporary))
                 files.extend((source, f"{name}/tenimon.app/{source.relative_to(app)}")

@@ -4,7 +4,7 @@ English | [简体中文](readme.zhcn.md)
 
 A lightweight native terminal for macOS, Windows and Linux.
 
-![tenimon on Windows, using the light theme with a remote session](assets/screenshots/yiterm-windows.png)
+![tenimon on Windows, using the light theme with a remote session](assets/screenshots/tenimon-windows.png)
 
 ## Download and run
 
@@ -30,10 +30,10 @@ Download and extract the package for your platform from [Releases](https://githu
 
 Windows, macOS and Linux support displaying images directly in the terminal. Some applications may require the `TERM_PROGRAM` environment variable to be set to `ghostty`.
 
-![tenimon displaying an image in Codex on macOS](assets/screenshots/yiterm-macos-images.png)
+![tenimon displaying an image in Codex on macOS](assets/screenshots/tenimon-macos-images.png)
 
-![tenimon displaying an image in Codex on Linux](assets/screenshots/yiterm-linux-images.png)
+![tenimon displaying an image in Codex on Linux](assets/screenshots/tenimon-linux-images.png)
 
-![tenimon displaying an image in Codex over SSH on Windows](assets/screenshots/yiterm-windows-images.png)
+![tenimon displaying an image in Codex over SSH on Windows](assets/screenshots/tenimon-windows-images.png)
 
 See the [technical and usage guide (Chinese)](TECHNICAL.md) for building from source, keyboard shortcuts, configuration and logging.

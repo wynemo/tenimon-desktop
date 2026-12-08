@@ -6,7 +6,7 @@ fn main() {
     #[cfg(target_os = "macos")]
     {
         let output = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap())
-            .join("libyiterm_capture.a");
+            .join("libtenimon_capture.a");
         let arch = match std::env::var("CARGO_CFG_TARGET_ARCH").unwrap().as_str() {
             "aarch64" => "arm64",
             "x86_64" => "x86_64",
@@ -20,7 +20,7 @@ fn main() {
                 "-emit-library",
                 "-static",
                 "-module-name",
-                "YiTermCapture",
+                "TenimonCapture",
                 "-swift-version",
                 "5",
                 "native/ScreenCapture.swift",
@@ -53,7 +53,7 @@ fn main() {
             "cargo:rustc-link-search=native={}",
             output.parent().unwrap().display()
         );
-        println!("cargo:rustc-link-lib=static=yiterm_capture");
+        println!("cargo:rustc-link-lib=static=tenimon_capture");
         // Swift object files carry framework/runtime autolink directives. Supply
         // the toolchain search path for compatibility libraries and system Swift.
         let compiler = std::process::Command::new("xcrun")
@@ -72,11 +72,11 @@ fn main() {
         println!("cargo:rustc-link-search=native=/usr/lib/swift");
         println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
     }
-    println!("cargo:rerun-if-changed=assets/icons/yiterm.rc");
-    println!("cargo:rerun-if-changed=assets/icons/yiterm.ico");
+    println!("cargo:rerun-if-changed=assets/icons/tenimon.rc");
+    println!("cargo:rerun-if-changed=assets/icons/tenimon.ico");
     // GPUI loads the application's Windows icon from resource ID 1.
     #[cfg(windows)]
-    embed_resource::compile_for("assets/icons/yiterm.rc", ["tenimon"], embed_resource::NONE)
+    embed_resource::compile_for("assets/icons/tenimon.rc", ["tenimon"], embed_resource::NONE)
         .manifest_required()
-        .expect("failed to embed YiTerm application icon");
+        .expect("failed to embed Tenimon application icon");
 }
