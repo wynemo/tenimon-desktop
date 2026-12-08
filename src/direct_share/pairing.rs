@@ -117,9 +117,9 @@ impl Pairing {
         let start = || -> Result<Child> {
             let executable = std::env::current_exe()?;
             let name = if cfg!(windows) {
-                "yiterm-tailcat.exe"
+                "tenimon-tailcat.exe"
             } else {
-                "yiterm-tailcat"
+                "tenimon-tailcat"
             };
             let helper = executable
                 .parent()

@@ -17,9 +17,9 @@ from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGETS = {
-    "x86_64-pc-windows-msvc": ("windows-x64", "yiterm.exe"),
-    "aarch64-apple-darwin": ("macos-arm64", "yiterm"),
-    "x86_64-unknown-linux-gnu": ("linux-x64", "yiterm"),
+    "x86_64-pc-windows-msvc": ("windows-x64", "tenimon.exe"),
+    "aarch64-apple-darwin": ("macos-arm64", "tenimon"),
+    "x86_64-unknown-linux-gnu": ("linux-x64", "tenimon"),
 }
 # 1.25 includes cursor resynchronization after unknown VT/APC passthrough.
 CONPTY_VERSION = "1.25.260930003"
@@ -95,22 +95,22 @@ def prepare_linux_binary(binary: Path) -> Path:
 
 def prepare_macos_bundle(binary: Path, version: str, directory: Path) -> Path:
     """Build a Finder/Dock application while retaining the standalone CLI."""
-    app = directory / "YiTerm.app"
+    app = directory / "tenimon.app"
     contents = app / "Contents"
     (contents / "MacOS").mkdir(parents=True)
     (contents / "Resources").mkdir()
-    shutil.copy2(binary, contents / "MacOS/yiterm")
-    shutil.copy2(binary.parent / "yiterm-tailcat", contents / "MacOS/yiterm-tailcat")
-    (contents / "MacOS/yiterm-tailcat").chmod(0o755)
-    (contents / "MacOS/yiterm").chmod(0o755)
+    shutil.copy2(binary, contents / "MacOS/tenimon")
+    shutil.copy2(binary.parent / "tenimon-tailcat", contents / "MacOS/tenimon-tailcat")
+    (contents / "MacOS/tenimon-tailcat").chmod(0o755)
+    (contents / "MacOS/tenimon").chmod(0o755)
     shutil.copy2(ROOT / "assets/icons/yiterm.icns", contents / "Resources/yiterm.icns")
     shutil.copy2(ROOT / "licenses/tailcat-NOTICES.txt", contents / "Resources/tailcat-NOTICES.txt")
     with (contents / "Info.plist").open("wb") as output:
         plistlib.dump({
-            "CFBundleName": "YiTerm",
-            "CFBundleDisplayName": "YiTerm",
+            "CFBundleName": "tenimon",
+            "CFBundleDisplayName": "tenimon",
             "CFBundleIdentifier": "io.github.wynemo.yiterm",
-            "CFBundleExecutable": "yiterm",
+            "CFBundleExecutable": "tenimon",
             "CFBundleIconFile": "yiterm.icns",
             "CFBundlePackageType": "APPL",
             "CFBundleShortVersionString": version,
@@ -137,11 +137,11 @@ def main() -> None:
                    if package["name"] == "yiterm" and package["id"] in metadata["workspace_members"])
     binary = ROOT / "target" / args.target / "release" / executable
     verify_binary(binary.read_bytes(), args.target)
-    helper = binary.parent / ("yiterm-tailcat.exe" if args.target.endswith("windows-msvc") else "yiterm-tailcat")
+    helper = binary.parent / ("tenimon-tailcat.exe" if args.target.endswith("windows-msvc") else "tenimon-tailcat")
     verify_binary(helper.read_bytes(), args.target)
     if args.target == "x86_64-unknown-linux-gnu":
         binary = prepare_linux_binary(binary)
-    name = f"yiterm-{version}-{platform}"
+    name = f"tenimon-{version}-{platform}"
     files = [
         (helper, f"{name}/{helper.name}"),
         (binary, f"{name}/{executable}"),
@@ -157,7 +157,7 @@ def main() -> None:
     if args.target == "x86_64-unknown-linux-gnu":
         files.extend([
             (ROOT / "scripts/install_linux_desktop.sh", f"{name}/install-desktop.sh"),
-            (ROOT / "assets/icons/yiterm.png", f"{name}/yiterm.png"),
+            (ROOT / "assets/icons/yiterm.png", f"{name}/tenimon.png"),
             (ROOT / "vendor/glutin/LICENSE", f"{name}/licenses/glutin/LICENSE"),
             (ROOT / "vendor/eframe/LICENSE-MIT", f"{name}/licenses/eframe/LICENSE-MIT"),
             (ROOT / "vendor/eframe/LICENSE-APACHE", f"{name}/licenses/eframe/LICENSE-APACHE"),
@@ -189,13 +189,13 @@ def main() -> None:
         with tempfile.TemporaryDirectory(prefix="yiterm-package-") as temporary:
             if args.target == "aarch64-apple-darwin":
                 app = prepare_macos_bundle(binary, version, Path(temporary))
-                files.extend((source, f"{name}/YiTerm.app/{source.relative_to(app)}")
+                files.extend((source, f"{name}/tenimon.app/{source.relative_to(app)}")
                              for source in sorted(app.rglob("*")) if source.is_file())
             with tarfile.open(archive, "w:gz") as package:
                 for source, destination in files:
                     info = package.gettarinfo(str(source), destination)
                     info.mode = 0o755 if (source in (binary, helper) or destination.endswith(
-                        ("/Contents/MacOS/yiterm", "/Contents/MacOS/yiterm-tailcat", "/install-desktop.sh")
+                        ("/Contents/MacOS/tenimon", "/Contents/MacOS/tenimon-tailcat", "/install-desktop.sh")
                     )) else 0o644
                     with source.open("rb") as content:
                         package.addfile(info, content)

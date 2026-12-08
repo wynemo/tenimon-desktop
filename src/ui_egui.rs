@@ -1495,9 +1495,9 @@ impl eframe::App for TerminalApp {
                     ui.set_width(288.0);
                     ui.vertical_centered(|ui| {
                     match host.pairing.status() {
-                        direct_share::pairing::Status::Disabled => { ui.label("yiterm-tailcat is disabled in Settings → Terminal. Connect directly using the sharing address."); }
+                        direct_share::pairing::Status::Disabled => { ui.label("tenimon-tailcat is disabled in Settings → Terminal. Connect directly using the sharing address."); }
                         direct_share::pairing::Status::Starting => { ui.label("Preparing encrypted connection…"); }
-                        direct_share::pairing::Status::Failed => { ui.label("Code unavailable. Check your network and install yiterm-tailcat beside YiTerm."); }
+                        direct_share::pairing::Status::Failed => { ui.label("Code unavailable. Check your network and install tenimon-tailcat beside YiTerm."); }
                         direct_share::pairing::Status::Ready(code) => {
                             egui::Frame::new().fill(egui::Color32::WHITE).inner_margin(8.0).corner_radius(8.0).show(ui, |ui| {
                                 ui.image((code.texture(ctx), egui::Vec2::splat(code.display_size())));
@@ -2264,7 +2264,7 @@ fn show_settings(
                         .show(ui, |ui| {
                             if terminal {
                                 show_shell_settings(ui, shell);
-                                settings_row(ui, "Use yiterm-tailcat", "Start Tailcat with new sharing services for Tenimon QR connections. IP connections remain available when off.", 70.0, |ui| {
+                                settings_row(ui, "Use tenimon-tailcat", "Start Tailcat with new sharing services for Tenimon QR connections. IP connections remain available when off.", 70.0, |ui| {
                                     ui.toggle_value(&mut sharing.use_tailcat, "Enabled");
                                 });
                             } else {

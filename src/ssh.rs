@@ -308,7 +308,7 @@ fn windows_helper(executable: &Path) -> Result<PathBuf> {
         }
     }
     bail!(
-        "Missing SSH helper: extract the complete Windows release ZIP alongside yiterm.exe (bin/ssh.exe); for source builds run cargo build --locked --release --bins"
+        "Missing SSH helper: extract the complete Windows release ZIP alongside tenimon.exe (bin/ssh.exe); for source builds run cargo build --locked --release --bins"
     )
 }
 
@@ -356,13 +356,15 @@ fn bundled_windows_ssh(path: &Path) -> bool {
     path.file_name()
         .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case("ssh.exe"))
         && path.parent().is_some_and(|parent| {
-            parent.join("yiterm.exe").is_file()
+            (parent.join("tenimon.exe").is_file() || parent.join("yiterm.exe").is_file())
                 || (parent
                     .file_name()
                     .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case("bin"))
                     && parent
                         .parent()
-                        .is_some_and(|root| root.join("yiterm.exe").is_file()))
+                        .is_some_and(|root| {
+                            root.join("tenimon.exe").is_file() || root.join("yiterm.exe").is_file()
+                        }))
         })
 }
 

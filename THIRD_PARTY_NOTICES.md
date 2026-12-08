@@ -20,6 +20,6 @@ Other Rust dependencies retain the licenses declared in their Cargo manifests.
 
 ## Tailcat sharing helper
 
-The bundled `yiterm-tailcat` helper uses Tailcat (BSD-3-Clause), Tailscale,
+The bundled `tenimon-tailcat` helper uses Tailcat (BSD-3-Clause), Tailscale,
 WireGuard, gVisor, the Go runtime, and a QR encoder. The pinned revision and
 complete dependency license texts are distributed in `licenses/tailcat-NOTICES.txt`.

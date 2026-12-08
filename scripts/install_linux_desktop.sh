@@ -13,8 +13,8 @@ if [[ $data_home != /* ]]; then
   echo 'XDG_DATA_HOME must be an absolute path.' >&2
   exit 1
 fi
-if [[ ! -f $directory/yiterm || ! -f $directory/yiterm.png ]]; then
-  echo 'Keep install-desktop.sh beside yiterm and yiterm.png in the extracted package.' >&2
+if [[ ! -f $directory/tenimon || ! -f $directory/tenimon.png ]]; then
+  echo 'Keep install-desktop.sh beside tenimon and tenimon.png in the extracted package.' >&2
   exit 1
 fi
 # Desktop entry values must stay on one line; Exec paths cannot contain '='.
@@ -42,26 +42,26 @@ escape_exec() {
   escape_value "$value"
 }
 
-chmod u+x -- "$directory/yiterm"
+chmod u+x -- "$directory/tenimon"
 applications="$data_home/applications"
 mkdir -p -- "$applications"
-temporary=$(mktemp "$applications/.yiterm-XXXXXX")
+temporary=$(mktemp "$applications/.tenimon-XXXXXX")
 trap 'rm -f -- "$temporary"' EXIT
 cat > "$temporary" <<EOF
 [Desktop Entry]
 Type=Application
-Name=YiTerm
+Name=tenimon
 Comment=Native terminal emulator
-Exec="$(escape_exec "$directory/yiterm")"
-Icon=$(escape_value "$directory/yiterm.png")
+Exec="$(escape_exec "$directory/tenimon")"
+Icon=$(escape_value "$directory/tenimon.png")
 Terminal=false
 Categories=System;TerminalEmulator;
 StartupWMClass=yiterm
 EOF
 chmod 644 -- "$temporary"
-mv -f -- "$temporary" "$applications/yiterm.desktop"
+mv -f -- "$temporary" "$applications/tenimon.desktop"
 if command -v update-desktop-database >/dev/null 2>&1; then
   update-desktop-database "$applications" || true
 fi
-printf 'YiTerm is now available in the applications menu.\nLauncher: %s\nKeep the package at: %s\n' \
-  "$applications/yiterm.desktop" "$directory"
+printf 'tenimon is now available in the applications menu.\nLauncher: %s\nKeep the package at: %s\n' \
+  "$applications/tenimon.desktop" "$directory"

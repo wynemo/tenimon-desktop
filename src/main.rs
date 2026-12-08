@@ -56,7 +56,7 @@ fn wake_ui() {
 #[cfg(target_os = "linux")]
 fn wake_ui() {}
 #[derive(Parser, Clone)]
-#[command(version, about = "A small native terminal with clipboard image paste")]
+#[command(name = "tenimon", version, about = "A small native terminal with clipboard image paste")]
 struct Args {
     #[command(flatten)]
     screen_share: yiterm::screen_share::Options,

@@ -1,4 +1,4 @@
-// yiterm-tailcat exposes exactly one local YiTerm TLS port. The parent owns
+// tenimon-tailcat exposes exactly one local YiTerm TLS port. The parent owns
 // its lifetime via stdin; stdout is a single private JSON readiness message.
 package main
 

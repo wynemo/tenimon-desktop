@@ -2,7 +2,11 @@
 name = "yiterm"
 version = "0.0.34"
 edition = "2024"
-default-run = "yiterm"
+default-run = "tenimon"
+
+[[bin]]
+name = "tenimon"
+path = "src/main.rs"
 
 [features]
 default = ["x11", "wayland"]

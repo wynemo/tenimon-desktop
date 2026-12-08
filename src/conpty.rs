@@ -26,7 +26,7 @@ pub fn initialize() -> Result<bool> {
     }
     ensure!(
         dll.is_file() && directory.join("OpenConsole.exe").is_file(),
-        "Missing ConPTY runtime: extract the complete Windows release ZIP alongside yiterm.exe"
+        "Missing ConPTY runtime: extract the complete Windows release ZIP alongside tenimon.exe"
     );
     let path: Vec<u16> = dll.as_os_str().encode_wide().chain(Some(0)).collect();
     // Pin the app-local module for process lifetime. portable-pty subsequently

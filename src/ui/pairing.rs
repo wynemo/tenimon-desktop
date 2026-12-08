@@ -85,9 +85,9 @@ impl TerminalUi {
             .gap(px(8.))
             .text_size(px(12.));
         match host.pairing.status() {
-            Status::Disabled => body = body.child("yiterm-tailcat is disabled in Settings → Terminal. Connect directly using the sharing address."),
+            Status::Disabled => body = body.child("tenimon-tailcat is disabled in Settings → Terminal. Connect directly using the sharing address."),
             Status::Starting => body = body.child("Preparing encrypted connection…"),
-            Status::Failed => body = body.child("Connection code unavailable. Check your network and that yiterm-tailcat is installed beside YiTerm."),
+            Status::Failed => body = body.child("Connection code unavailable. Check your network and that tenimon-tailcat is installed beside YiTerm."),
             Status::Ready(invitation) => {
                 let link = invitation.url.clone();
                 let qr_size = px(invitation.display_size());

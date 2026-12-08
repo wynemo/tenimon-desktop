@@ -15,7 +15,7 @@ goos, arch = platforms[target]
 if goos == "windows" and sys.platform != "win32":
     raise SystemExit("Build the Windows helper on the Windows CI runner")
 directory = root / "target" / target / "release" if len(sys.argv) > 1 else root / "target/release"
-output = directory / ("yiterm-tailcat.exe" if goos == "windows" else "yiterm-tailcat")
+output = directory / ("tenimon-tailcat.exe" if goos == "windows" else "tenimon-tailcat")
 output.parent.mkdir(parents=True, exist_ok=True)
 env = dict(os.environ, GOTOOLCHAIN="go1.27.4", GOOS=goos, GOARCH=arch, CGO_ENABLED="0")
 subprocess.run(["go", "build", "-trimpath", "-ldflags=-s -w", "-o", str(output), "."],

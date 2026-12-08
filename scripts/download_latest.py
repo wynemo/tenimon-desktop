@@ -19,8 +19,8 @@ from urllib.parse import urlencode
 import zipfile
 
 PLATFORMS = {
-    "windows-x64": ("Windows x64", ".zip", ("yiterm.exe", "bin/ssh.exe", "bin/mosh.exe", "conpty.dll", "OpenConsole.exe")),
-    "linux-x64": ("Linux x64", ".tar.gz", ("yiterm",)),
+    "windows-x64": ("Windows x64", ".zip", ("tenimon.exe", "bin/ssh.exe", "bin/mosh.exe", "conpty.dll", "OpenConsole.exe")),
+    "linux-x64": ("Linux x64", ".tar.gz", ("tenimon",)),
 }
 
 
@@ -60,7 +60,7 @@ def latest_artifact(api, branch, platform):
     for run in runs:
         artifacts = api.pages(f"/actions/runs/{run['id']}/artifacts", "artifacts")
         candidates = [a for a in artifacts if not a["expired"]
-                      and a["name"].startswith("yiterm-")
+                      and a["name"].startswith("tenimon-")
                       and a["name"].endswith(f"-{platform}")]
         if candidates:
             return run, max(candidates, key=lambda a: a["id"])
@@ -104,7 +104,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("platform", nargs="?", choices=("windows", "linux"),
                         help="只下载指定平台，默认同时下载 Windows 和 Linux")
-    parser.add_argument("--repo", default="wynemo/yiterm", help="GitHub owner/repo")
+    parser.add_argument("--repo", default="wynemo/tenimon-desktop", help="GitHub owner/repo")
     parser.add_argument("--branch", help="默认使用仓库默认分支")
     parser.add_argument("--output", type=Path, default=Path.cwd(), help="输出目录，默认当前目录")
     args = parser.parse_args()

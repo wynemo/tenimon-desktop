@@ -4249,7 +4249,7 @@ impl TerminalUi {
             .child(
                 row()
                     .child(description(
-                        "Use yiterm-tailcat",
+                        "Use tenimon-tailcat",
                         "Start Tailcat with new sharing services for Tenimon QR connections. IP connections remain available when off.",
                     ))
                     .child(

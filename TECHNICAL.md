@@ -8,9 +8,11 @@ Rust 原生终端，Windows / macOS 使用 GPUI 0.2.2，Linux 保留原有 egui 
 
 ## 运行
 
+发布产物使用 `tenimon` 名称：主程序为 `tenimon` / `tenimon.exe`，macOS 应用为 `tenimon.app`，共享辅助程序为 `tenimon-tailcat` / `tenimon-tailcat.exe`，压缩包前缀为 `tenimon-<版本>-<平台>`。仓库为 `wynemo/tenimon-desktop`。内部 Rust crate、配置目录和日志标识继续沿用 `yiterm`；协议名称、握手和 `tenimon://yiterm/connect` 二维码格式不变。
+
 ### 项目图标
 
-图标以汉字“驿”为主体，使用深靛色圆角底、浅色字形和薄荷绿终端光标。资源位于 `assets/icons/`：`source.png` 为原始设计图，`yiterm.png` 为 1024×1024 透明背景图，`yiterm.ico` 包含 Windows 常用的 16、32、48、64、128、256 像素尺寸，`yiterm.icns` 包含 macOS 的标准及 Retina 尺寸。Windows 构建通过 `build.rs` 将 ICO 嵌入可执行文件的图标资源 ID 1，GPUI 使用同一资源作为窗口和任务栏图标。Linux 将 PNG 内嵌为窗口图标（Wayland 桌面是否显示取决于合成器）。macOS 发布包额外包含 `YiTerm.app`，其 `Info.plist` 引用 ICNS，Finder 和 Dock 使用该图标；打包时进行 ad-hoc 签名并验证，未进行 Apple 公证。解压后可双击应用或将其拖入“应用程序”。保留包根目录的 `yiterm` 供命令行及现有自动更新流程使用；`.app` 内运行时暂不支持自动更新，需要下载新版替换应用。
+图标以汉字“驿”为主体，使用深靛色圆角底、浅色字形和薄荷绿终端光标。资源位于 `assets/icons/`：`source.png` 为原始设计图，`yiterm.png` 为 1024×1024 透明背景图，`yiterm.ico` 包含 Windows 常用的 16、32、48、64、128、256 像素尺寸，`yiterm.icns` 包含 macOS 的标准及 Retina 尺寸。Windows 构建通过 `build.rs` 将 ICO 嵌入可执行文件的图标资源 ID 1，GPUI 使用同一资源作为窗口和任务栏图标。Linux 将 PNG 内嵌为窗口图标（Wayland 桌面是否显示取决于合成器）。macOS 发布包额外包含 `tenimon.app`，其 `Info.plist` 引用 ICNS，Finder 和 Dock 使用该图标；打包时进行 ad-hoc 签名并验证，未进行 Apple 公证。解压后可双击应用或将其拖入“应用程序”。保留包根目录的 `tenimon` 供命令行及现有自动更新流程使用；`.app` 内运行时暂不支持自动更新，需要下载新版替换应用。
 
 下载 GitHub Actions 最新可用的 Windows x64 和 Linux x64 构建（Python 3.9+ 和 GitHub CLI `gh`）：
 
@@ -22,7 +24,7 @@ python scripts/download_latest.py windows
 python scripts/download_latest.py linux
 ```
 
-首次运行前执行 `gh auth login`，脚本通过 `gh api` 复用登录状态，也支持 gh 的 `GH_TOKEN` / `GITHUB_TOKEN` 环境变量。脚本默认同时下载 Windows x64 和 Linux x64，分别选择默认分支最新有对应平台产物、未过期的 push 构建。校验 SHA-256 后，把 Windows 的 `yiterm.exe`、`bin/ssh.exe`、`bin/mosh.exe`、`conpty.dll`、`OpenConsole.exe` 和 Linux 的 `yiterm` 写入当前目录（覆盖同名文件），并为 Linux 程序设置可执行权限（`0755`）。所有请求的平台下载、校验完成后才开始替换现有文件。可用 `--branch main` 指定分支，或用 `--output 路径` 指定目录。
+首次运行前执行 `gh auth login`，脚本通过 `gh api` 复用登录状态，也支持 gh 的 `GH_TOKEN` / `GITHUB_TOKEN` 环境变量。脚本默认同时下载 Windows x64 和 Linux x64，分别选择默认分支最新有对应平台产物、未过期的 push 构建。校验 SHA-256 后，把 Windows 的 `tenimon.exe`、`bin/ssh.exe`、`bin/mosh.exe`、`conpty.dll`、`OpenConsole.exe` 和 Linux 的 `tenimon` 写入当前目录（覆盖同名文件），并为 Linux 程序设置可执行权限（`0755`）。所有请求的平台下载、校验完成后才开始替换现有文件。可用 `--branch main` 指定分支，或用 `--output 路径` 指定目录。
 
 安装 Rust stable；macOS 还需 Xcode Command Line Tools，Windows 需 MSVC C++ 构建工具。
 
@@ -77,9 +79,9 @@ Windows 默认启动 `powershell.exe`；macOS 默认使用 `$SHELL`。`--shell` 
 
 Linux 启动时通过 Fontconfig 的 `fc-match` 加载系统中日韩字体回退，并保留 TTC 字体集合的 face index；终端与界面均使用这些回退字体，终端 ASCII 优先使用内置 Lilex，界面默认使用内嵌 IBM Plex Sans，可在 UI Font 中修改。需要系统安装 Fontconfig 和中文字体（Ubuntu 通常已安装），无需把字体复制到远程 shell 所在机器。
 
-Linux 打包时从可执行文件分离 DWARF 调试符号，下载包只包含精简后的程序。CI 另外保存 `profiling-linux-<commit>` artifact，其中的 `yiterm` 和 `yiterm.debug` 必须配套使用；放在同一目录时 GDB 可通过 `.gnu_debuglink` 加载符号。原始 Cargo 编译产物保留，避免影响构建缓存。
+Linux 打包时从可执行文件分离 DWARF 调试符号，下载包只包含精简后的程序。CI 另外保存 `profiling-linux-<commit>` artifact，其中的 `tenimon` 和 `yiterm.debug` 必须配套使用；放在同一目录时 GDB 可通过 `.gnu_debuglink` 加载符号。原始 Cargo 编译产物保留，避免影响构建缓存。
 
-Linux 发布包使用 X11 后端，目标为 x86_64、glibc 2.17；需要图形会话和可用的 OpenGL 驱动。解压 `yiterm-<版本>-linux-x64.tar.gz` 后运行 `./yiterm`，默认使用 `$SHELL`。如需指定 shell：`./yiterm --shell /bin/bash`。
+Linux 发布包使用 X11 后端，目标为 x86_64、glibc 2.17；需要图形会话和可用的 OpenGL 驱动。解压 `tenimon-<版本>-linux-x64.tar.gz` 后运行 `./tenimon`，默认使用 `$SHELL`。如需指定 shell：`./tenimon --shell /bin/bash`。
 
 #### 从应用菜单或桌面启动
 
@@ -93,7 +95,7 @@ bash ./install-desktop.sh
 
 如需桌面快捷方式，可将生成的 `yiterm.desktop` 复制到系统的桌面目录，在文件属性中允许执行；部分桌面还需要右键选择“允许启动”或“信任”。桌面快捷方式的支持和信任提示取决于桌面环境。卸载菜单入口时删除上述 `yiterm.desktop` 即可。
 
-直接双击裸 ELF 文件是否运行取决于文件管理器策略；能从终端运行并不保证能直接双击。若提示无执行权限，可在文件属性的权限页允许作为程序执行，或运行 `chmod u+x ./yiterm`。优先使用保留 Unix 权限的官方 `.tar.gz` 包；自行转存为 ZIP 或经过其他文件系统后可能丢失权限。旧版本或 `scripts/download_latest.py` 只取得裸程序时，可手动创建同样的 `.desktop` 入口，或重新下载包含安装脚本的完整发布包。
+直接双击裸 ELF 文件是否运行取决于文件管理器策略；能从终端运行并不保证能直接双击。若提示无执行权限，可在文件属性的权限页允许作为程序执行，或运行 `chmod u+x ./tenimon`。优先使用保留 Unix 权限的官方 `.tar.gz` 包；自行转存为 ZIP 或经过其他文件系统后可能丢失权限。旧版本或 `scripts/download_latest.py` 只取得裸程序时，可手动创建同样的 `.desktop` 入口，或重新下载包含安装脚本的完整发布包。
 
 CentOS 7 的运行依赖（使用系统已有的 yum 仓库或管理员配置的归档镜像）：
 
@@ -132,7 +134,7 @@ macOS 使用屏幕顶部的系统菜单栏：YiTerm 菜单包含 About、Setting
 
 Linux 和 macOS 均使用系统 OpenSSH，不创建临时 `bin/ssh`、不往 PATH 中插入 YiTerm 目录，也不设置 `YITERM_REAL_SSH`、`YITERM_SSH_DIRECTORY`。本地 shell 由系统按正常流程加载自己的配置；不使用 YiTerm rc 文件或 ZDOTDIR 覆盖，不额外 source 用户配置，不添加 SSH 函数或别名，也不修改用户配置文件。新版本从旧 YiTerm shell 中启动时，会移除已确认属于旧版本的 SSH PATH 接管及其内部环境变量。
 
-`yiterm --ssh host` 直接启动系统 `ssh`，通过命令参数启用 ControlMaster 连接复用。控制 socket 位于当前用户独占的 `~/.yiterm/ssh/`（目录权限 `0700`），仅在主动建立连接时按需创建；每条连接使用独立 socket，避免不同代理、身份或主机密钥配置误用同一个连接。`ControlPersist=no` 让连接随终端 SSH 会话退出；目录不可用时不注入复用参数，按系统 SSH 配置运行。普通 shell 中输入的 `ssh host` 完全按用户配置运行，YiTerm 通过前台进程识别目标，使用系统 scp 上传图片；已有 ControlPath 或密钥 / agent 认证可以免交互上传。普通 SSH 没有连接复用且必须交互输入密码时，后台图片上传无法完成，不会退回粘贴本机路径。已有会话环境不变，更新后需重新启动 YiTerm 并新建 tab / pane。
+`tenimon --ssh host` 直接启动系统 `ssh`，通过命令参数启用 ControlMaster 连接复用。控制 socket 位于当前用户独占的 `~/.yiterm/ssh/`（目录权限 `0700`），仅在主动建立连接时按需创建；每条连接使用独立 socket，避免不同代理、身份或主机密钥配置误用同一个连接。`ControlPersist=no` 让连接随终端 SSH 会话退出；目录不可用时不注入复用参数，按系统 SSH 配置运行。普通 shell 中输入的 `ssh host` 完全按用户配置运行，YiTerm 通过前台进程识别目标，使用系统 scp 上传图片；已有 ControlPath 或密钥 / agent 认证可以免交互上传。普通 SSH 没有连接复用且必须交互输入密码时，后台图片上传无法完成，不会退回粘贴本机路径。已有会话环境不变，更新后需重新启动 YiTerm 并新建 tab / pane。
 
 系统 scp 上传图片时，在 `RemoteCommand=none` 之前传入 `IgnoreUnknown=remotecommand`（OpenSSH 6.3 起支持），兼容 CentOS 7 等不支持 `RemoteCommand` 的旧客户端，避免上传时出现 `Bad configuration option: remotecommand`。支持该选项的新客户端仍会清除 SSH 配置中的远程命令，确保上传会话用于文件传输。此兼容参数仅用于后台上传，不修改用户 SSH 配置。
 
@@ -157,7 +159,7 @@ Windows 发布包同时包含 `bin/mosh.exe`，与 `bin/ssh.exe` 一起加入 Yi
 ```powershell
 mosh user@host
 mosh -p 2222 -i C:\Users\you\.ssh\id_ed25519 my-server
-yiterm --mosh my-server
+tenimon --mosh my-server
 ```
 
 目标可以是 SSH config 别名；认证、主机指纹确认、密钥、agent、keyboard-interactive 和 ProxyJump 复用内置 SSH 实现。这里的 `-p` 指 **SSH 端口**，其余参数也使用内置 SSH 的语法（`-l`、`-i`、`-F`、`-J`、`-o`）；不兼容系统 Mosh 的 `-p` UDP 端口语义、`--ssh`、远程命令等参数。`mosh --help` 查看入口说明。`--mosh` 与 `--ssh`、`--shell` 互斥。
@@ -276,7 +278,7 @@ Windows 本地 shell 和内置 SSH 会话，以及 macOS / Linux 的本地 shell
 
 图片解码在后台运行，每个 pane 同时只解码一张；后续终端输出等待完成，以保持 VT 输出、图片放置和查询回复的顺序。处理图片命令前先应用 VTE 同步刷新缓存中的光标移动、滚动和清屏，再恢复剩余输出的同步刷新；同步刷新也按 VTE 的超时期限结束，避免未闭合的刷新块一直挂起。Codex 等 TUI 的图片因此使用同一帧中已更新的光标位置。单张图片最大 8192×8192，且解码后的 RGBA 数据不超过 64 MiB；传输和解压后的数据各不超过 64 MiB。每个 pane 最多缓存 128 MiB RGBA、256 张图片和 1024 个放置，达到缓存限制时淘汰已有图片。图片数据和路径不会通过协议触发本地文件读取。
 
-Windows 需要使用完整发布包，将 `yiterm.exe`、`conpty.dll` 和 `OpenConsole.exe` 保留在同一目录。本次打包使用官方 [Microsoft.Windows.Console.ConPTY 1.25.260930003](https://www.nuget.org/packages/Microsoft.Windows.Console.ConPTY/1.25.260930003)，包含未知 VT/APC 透传后的[光标重新同步修复](https://github.com/microsoft/terminal/pull/20009)。图片序列经过 ConPTY 输出管道进入 YiTerm，解码、放置、DPI 缩放和 GPUI 绘制复用 macOS 路径；不使用本地文件读取或额外图片上传通道。
+Windows 需要使用完整发布包，将 `tenimon.exe`、`conpty.dll` 和 `OpenConsole.exe` 保留在同一目录。本次打包使用官方 [Microsoft.Windows.Console.ConPTY 1.25.260930003](https://www.nuget.org/packages/Microsoft.Windows.Console.ConPTY/1.25.260930003)，包含未知 VT/APC 透传后的[光标重新同步修复](https://github.com/microsoft/terminal/pull/20009)。图片序列经过 ConPTY 输出管道进入 YiTerm，解码、放置、DPI 缩放和 GPUI 绘制复用 macOS 路径；不使用本地文件读取或额外图片上传通道。
 
 Windows 内置 SSH 会在进入 ConPTY 前，将跨 SSH 数据包、跨 OSC 52 过滤边界的 APC 拼成完整控制串，包含结束符后才写入控制台，避免读取下一包期间的窗口尺寸查询等控制台操作打断图片序列。单条 APC 缓冲最多 8192 字节，超限或连接关闭时未完成的 APC 会被丢弃并记录警告，不把残缺图片数据当作文字输出。开启 `yiterm::graphics=debug` 可查看完整 APC 的转发字节数和图片放置位置，日志不记录图片载荷。
 
@@ -333,9 +335,9 @@ macOS / Linux 的 SSH 可通过 `cargo run --release -- --ssh user@host` 启动�
 
 在 **About → Check for Updates** 手动检查正式版，发现新版本后可打开 **Release Notes** 查看发布说明，点击 **Download Update** 下载当前平台的完整发布包。检查、下载和校验在后台执行，不阻塞终端；网络错误或 GitHub API 限流会显示错误，可稍后重新检查。当前版本不做启动时自动检查。
 
-下载完成后点击 **Update and Restart** 安装。此操作会关闭所有标签页和分栏、断开本地 shell 与 SSH 会话；不会恢复原会话，请先保存工作。准备完成后由独立更新进程等待主程序退出，再替换文件并以原命令行参数和工作目录重启。Windows 同时更新 `yiterm.exe`、`bin/ssh.exe`、`bin/mosh.exe`、`conpty.dll`、`OpenConsole.exe` 及随包文档和许可证。配置文件与日志不在更新包内，保持原位。
+下载完成后点击 **Update and Restart** 安装。此操作会关闭所有标签页和分栏、断开本地 shell 与 SSH 会话；不会恢复原会话，请先保存工作。准备完成后由独立更新进程等待主程序退出，再替换文件并以原命令行参数和工作目录重启。Windows 同时更新 `tenimon.exe`、`bin/ssh.exe`、`bin/mosh.exe`、`conpty.dll`、`OpenConsole.exe` 及随包文档和许可证。配置文件与日志不在更新包内，保持原位。
 
-更新使用 Rust `self_update` 的 GitHub 后端、下载解压和 `MoveAll` 多文件替换，以及 `self-replace` 的更新进程清理能力；无需独立更新服务器或 GitHub Token。按 `Cargo.toml` 版本比较，只接受更高的稳定版本，并精确匹配现有 `yiterm-<版本>-<平台>` 发布包及其 `.sha256` 文件。下载后先校验 SHA-256，成功后才准备安装。该校验检查下载完整性，不是独立的发布签名验证。
+更新使用 Rust `self_update` 的 GitHub 后端、下载解压和 `MoveAll` 多文件替换，以及 `self-replace` 的更新进程清理能力；无需独立更新服务器或 GitHub Token。按 `Cargo.toml` 版本比较，只接受更高的稳定版本，并精确匹配现有 `tenimon-<版本>-<平台>` 发布包及其 `.sha256` 文件。下载后先校验 SHA-256，成功后才准备安装。该校验检查下载完整性，不是独立的发布签名验证。
 
 程序目录必须可写，发布包中的可执行文件保持原名；目前支持 macOS ARM64、Windows x64 和 Linux x64 的便携压缩包，不支持 macOS `.app` 包更新。首次切换到带更新功能的版本仍需从 Releases 手动下载安装。若目录不可写，请先将整套程序移动到当前用户可写目录。
 
@@ -372,10 +374,10 @@ YITERM_LOG='warn,yiterm=debug' cargo run
 先按住 **Shift** 拖动选字，再按住 **Shift** 点右键。如果可用，说明普通操作被终端鼠标上报接管。排查时在 Windows PowerShell 中启动发布包内的程序：
 
 ```powershell
-.\yiterm.exe --log-filter 'warn,yiterm=info,yiterm::mouse=debug'
+.\tenimon.exe --log-filter 'warn,yiterm=info,yiterm::mouse=debug'
 ```
 
-也可将配置文件中的 `logging.filter` 临时设为 `warn,yiterm=info,yiterm::mouse=debug`，重启生效。macOS / Linux 可使用 `./yiterm --log-filter 'warn,yiterm=info,yiterm::mouse=debug'`。需要鼠标协议发送细节时，将最后的 `debug` 改为 `trace`。
+也可将配置文件中的 `logging.filter` 临时设为 `warn,yiterm=info,yiterm::mouse=debug`，重启生效。macOS / Linux 可使用 `./tenimon --log-filter 'warn,yiterm=info,yiterm::mouse=debug'`。需要鼠标协议发送细节时，将最后的 `debug` 改为 `trace`。
 
 在同一日志配置下，用两个新 pane 分别登录正常主机和有问题的主机，各执行一次普通拖动、普通右键和 Shift + 右键，再通过 **Tools → Open Log File** 查看日志：
 
@@ -392,7 +394,7 @@ YITERM_LOG='warn,yiterm=debug' cargo run
 若输入仍正常，但 Ctrl+L 重绘和切换 pane 后光标仍不恢复，可在 PowerShell 中启动诊断日志：
 
 ```powershell
-.\yiterm.exe --log-filter 'warn,yiterm=info,yiterm::cursor=trace'
+.\tenimon.exe --log-filter 'warn,yiterm=info,yiterm::cursor=trace'
 ```
 
 从连接 Mosh 前开始记录，复现后通过 **Tools → Open Log File** 查看 `yiterm::cursor`。`mosh_server_state` 记录 Mosh 快照输出到 ConPTY 前的光标显隐、位置和是否全量重绘；`terminal_parser` 记录主程序收到 PTY 输出后解析到的状态和滚动位置；Windows / macOS 的 `gpui_renderer` 记录实际绘制时的焦点、滚动、显隐和闪烁条件。通过时间、wrapper PID 和 `session_id` 区分会话，并对比出问题前后的记录。日志不记录终端文字或输入内容；trace 记录较密集，排查后恢复原日志级别。这些诊断不会强制显示被远端应用隐藏的光标。
@@ -443,7 +445,7 @@ Windows 性能验证：使用 Release 构建，启动后等待提示符稳定，
 
 ```powershell
 $env:YITERM_PROFILE = "1"
-.\yiterm.exe --log-filter "warn,yiterm=info"
+.\tenimon.exe --log-filter "warn,yiterm=info"
 ```
 
 保持终端空闲约 30 秒，然后用 **Tools → Open Log File** 打开日志，搜索 `yiterm::profile`。完成后关闭该实例，并执行 `Remove-Item Env:YITERM_PROFILE`，之后启动的实例恢复默认关闭状态。日志文件写入需保持启用（`logging.file = true`）。
@@ -452,7 +454,7 @@ Windows / macOS 启动日志记录 GPUI 窗口初始化；开启 profiling 后�
 
 `process_cpu_core_percent` 通过两次采样的进程累计 CPU 毫秒差除以墙钟时间计算，仅统计 YiTerm 当前进程，100% 表示使用一个逻辑核，不是任务管理器的进程组百分比；与系统总 CPU 百分比比较时需考虑逻辑核数量。采样依赖 UI update：若图形调用长时间卡住，日志可能延迟，此时需要外部采样。
 
-Windows CI 额外保存 `profiling-windows-<commit>` artifact，内含同次优化构建的 `yiterm.exe` 和 `yiterm.pdb`。使用这一对文件进行诊断，不要混用其他版本的符号。通过 WPR 录制约 30 秒 CPU Usage，在 WPA 的 **CPU Usage (Sampled)** 中按 PID、线程和调用栈展开；配置该 PDB 所在目录和微软符号服务器后分析热点。可对比正常窗口/最小化、光标闪烁开/关，以及远程桌面/本机桌面。Windows 构建和采样在 Windows runner 或 Windows 设备进行，macOS 不交叉编译。
+Windows CI 额外保存 `profiling-windows-<commit>` artifact，内含同次优化构建的 `tenimon.exe` 和 `tenimon.pdb`。使用这一对文件进行诊断，不要混用其他版本的符号。通过 WPR 录制约 30 秒 CPU Usage，在 WPA 的 **CPU Usage (Sampled)** 中按 PID、线程和调用栈展开；配置该 PDB 所在目录和微软符号服务器后分析热点。可对比正常窗口/最小化、光标闪烁开/关，以及远程桌面/本机桌面。Windows 构建和采样在 Windows runner 或 Windows 设备进行，macOS 不交叉编译。
 
 ## 发布流程
 
@@ -623,12 +625,12 @@ fallbacks = [] # 按顺序填写已安装的字体名称
 命令行示例：
 
 ```sh
-yiterm --share-connect desktop.example.com:9443 --share-socks5 127.0.0.1:1080
+tenimon --share-connect desktop.example.com:9443 --share-socks5 127.0.0.1:1080
 
 # 需要代理认证时（macOS / Linux）
 export YITERM_SOCKS5_USER='username'
 export YITERM_SOCKS5_PASSWORD='password'
-yiterm --share-connect desktop.example.com:9443 --share-socks5 127.0.0.1:1080
+tenimon --share-connect desktop.example.com:9443 --share-socks5 127.0.0.1:1080
 ```
 
 Windows PowerShell 使用 `$env:YITERM_SOCKS5_USER = "username"` 和 `$env:YITERM_SOCKS5_PASSWORD = "password"` 设置认证信息，再运行同样的命令。也支持 `--share-socks5-user` 和 `--share-socks5-password`，推荐使用环境变量以避免密码出现在进程参数中。SOCKS5 的用户名/密码认证本身不加密，TLS 从 CONNECT 成功后开始。
@@ -640,8 +642,8 @@ Windows PowerShell 使用 `$env:YITERM_SOCKS5_USER = "username"` 和 `$env:YITER
 在 Linux 上登录 X11 桌面，然后在 YiTerm 中选择 **Tools → Start YiTerm Sharing…**。用默认端口时，Windows 在 **Tools → Connect to YiTerm…** 填写 Linux 的实际局域网 IP 和端口，例如 `192.168.1.20:9443`。Linux 的防火墙需允许 Windows 访问所选 TCP 端口。也可以在 Linux 桌面终端运行以下命令：
 
 ```sh
-./yiterm --share-screen --share-list
-./yiterm --share-screen --share-listen 0.0.0.0:9443 --share-read-only
+./tenimon --share-screen --share-list
+./tenimon --share-screen --share-listen 0.0.0.0:9443 --share-read-only
 ```
 
 需要键鼠控制时，在菜单选 **Allow Control**，或从命令中去掉 `--share-read-only`。控制通过 X11 的 XTEST 扩展发送按键、鼠标移动、点击、拖动和上下滚动。可用 XKB 时优先使用远程桌面的当前键盘布局，切换布局后无需重连。
@@ -665,8 +667,8 @@ Windows 单显示器的主屏控制连接默认根据观看分栏的像素尺寸
 Windows 可在 PowerShell 中列出采集源、启动服务，监听时可用 `--share-read-only` 禁用键鼠控制：
 
 ```powershell
-Start-Process -Wait -NoNewWindow -FilePath .\yiterm.exe -ArgumentList '--share-screen --share-list'
-Start-Process -Wait -NoNewWindow -FilePath .\yiterm.exe -ArgumentList '--share-screen --share-listen 0.0.0.0:9443'
+Start-Process -Wait -NoNewWindow -FilePath .\tenimon.exe -ArgumentList '--share-screen --share-list'
+Start-Process -Wait -NoNewWindow -FilePath .\tenimon.exe -ArgumentList '--share-screen --share-listen 0.0.0.0:9443'
 ```
 
 监听端可加 `--share-display ID` 或 `--share-window ID`，ID 来自上面的列表。Windows 单窗口共享依赖应用响应 Windows 的绘制请求，部分应用可能显示空白。窗口关闭、隐藏或最小化时会结束连接。控制单窗口时，鼠标只在共享窗口可见区域内投递，键盘和滚轮输入要求该窗口处于前台。当前转发键盘、鼠标移动、点击、拖动和上下滚动。
@@ -679,10 +681,10 @@ macOS 可用以下命令启动监听。三个平台均支持通过 `--share-widt
 
 ```sh
 # macOS 共享端
-yiterm --share-screen --share-listen 0.0.0.0:9443
+tenimon --share-screen --share-listen 0.0.0.0:9443
 
 # 观看端
-yiterm --share-connect 192.168.1.20:9443
+tenimon --share-connect 192.168.1.20:9443
 ```
 
 macOS 需要在系统设置中给 YiTerm 授予屏幕录制权限。允许控制时还需辅助功能权限。控制连接遇到锁屏时，沿用现有解锁流程，在观看分栏输入一次 Mac 登录密码，输入不回显。仅观看模式不收集密码。
@@ -719,23 +721,23 @@ macOS 共享端在连续调整观看窗口时，最多每 100 毫秒查询一次
 
 ```sh
 # 枚举远端显示器和窗口 ID；不需要分配 PTY
-ssh host '/path/to/yiterm --share-screen --share-list'
+ssh host '/path/to/tenimon --share-screen --share-list'
 # 显示器只读共享；不指定 ID 时选择第一个可用显示器
-ssh -t host '/path/to/yiterm --share-screen --share-display 1'
+ssh -t host '/path/to/tenimon --share-screen --share-display 1'
 # 单窗口；窗口 ID 来自 --share-list
-ssh -t host '/path/to/yiterm --share-screen --share-window 123 --share-width 1280 --share-fps 15'
+ssh -t host '/path/to/tenimon --share-screen --share-window 123 --share-width 1280 --share-fps 15'
 # 固定无损颜色，并禁止自适应降低分辨率
-ssh -t host '/path/to/yiterm --share-screen --share-quality lossless --share-fixed-resolution'
+ssh -t host '/path/to/tenimon --share-screen --share-quality lossless --share-fixed-resolution'
 ```
 
 Windows 已发布旧版本的内置 SSH 若提示 `Remote commands are not supported`，可以使用系统客户端：
 
 ```powershell
-ssh --system 111 '/Users/tommygreen/Documents/work/yiterm/target/release/yiterm --share-screen --share-list'
-ssh --system -t 111 '/Users/tommygreen/Documents/work/yiterm/target/release/yiterm --share-screen'
+ssh --system 111 '/Users/tommygreen/Documents/work/tenimon-desktop/target/release/tenimon --share-screen --share-list'
+ssh --system -t 111 '/Users/tommygreen/Documents/work/tenimon-desktop/target/release/tenimon --share-screen'
 ```
 
-也可先执行 `ssh 111` 登录，再在远端运行 `/Users/tommygreen/Documents/work/yiterm/target/release/yiterm --share-screen`。新版内置 SSH 的 exec 支持需要更新 Windows 客户端后生效；此项 Windows CI 和 Windows 实机验证尚未运行。
+也可先执行 `ssh 111` 登录，再在远端运行 `/Users/tommygreen/Documents/work/tenimon-desktop/target/release/tenimon --share-screen`。新版内置 SSH 的 exec 支持需要更新 Windows 客户端后生效；此项 Windows CI 和 Windows 实机验证尚未运行。
 
 也可先 SSH 登录，再运行上述远端命令。交互模式按 **Ctrl+]** 退出；只读模式仍支持 `q`、Ctrl+C。退出会删除本会话图片、关闭同步刷新并恢复原终端。使用独立分栏观看；不支持在同一终端嵌套运行。直接 SSH 连接可用，不保证 tmux/screen 等中间终端会转发 Kitty APC。
 
@@ -743,9 +745,9 @@ ssh --system -t 111 '/Users/tommygreen/Documents/work/yiterm/target/release/yite
 
 ```powershell
 # 默认高清画面及鼠标点击；远端路径按实际位置修改
-ssh --system -t 111 '/Users/tommygreen/Documents/work/yiterm/target/release/yiterm --share-screen'
+ssh --system -t 111 '/Users/tommygreen/Documents/work/tenimon-desktop/target/release/tenimon --share-screen'
 # 不需要辅助功能权限的只读观看
-ssh --system -t 111 '/Users/tommygreen/Documents/work/yiterm/target/release/yiterm --share-screen --share-read-only'
+ssh --system -t 111 '/Users/tommygreen/Documents/work/tenimon-desktop/target/release/tenimon --share-screen --share-read-only'
 ```
 
 键盘支持普通 UTF-8 文本、本地输入法提交的中文／emoji、文本粘贴、Enter、Tab／Shift+Tab、Backspace、Delete、Insert、方向键、Home／End、PageUp／PageDown、F1–F12，以及 xterm 修饰键序列。Ctrl+字母按 Mac Control 投递；Alt+字符按 Option 投递；**Ctrl+Alt+字母** 映射为 Mac Command，便于 Windows/Linux 使用复制、粘贴、全选等 Mac 快捷键。方向／功能键保留 Shift、Alt、Ctrl 修饰；Ctrl+Alt 对应 Command。YiTerm 自身的标签页、分栏和复制粘贴快捷键仍由本地处理。部分传统终端编码存在固有歧义，例如 Ctrl+I 与 Tab、Ctrl+M 与 Enter 无法区分。
@@ -756,7 +758,7 @@ ssh --system -t 111 '/Users/tommygreen/Documents/work/yiterm/target/release/yite
 
 锁屏仅暴露多个无子控件的 `login` 窗口时，先核验当前控制台用户、辅助功能权限和 Apple 签名的 `loginwindow`，重新确认这些窗口后仅发送一次不含密码的 Return 展开锁屏，再按原有规则识别安全密码框。未识别出密码框不会收集密码；账号、权限和密码框识别失败分别报错。唤醒采用与 Cindy 相同的 Remote 用户活动类型。用户活动声明本身不保证退出屏保；仅有空 `login` 窗口时，核验后先发送一次不输入文字、不提交的方向键 Up，等待至少 750 毫秒让屏保退出，再重新识别安全密码框；仍需展开时才发送一次 Return，避免第一次按键展开的密码框又被屏保退出流程隐藏。密码写入、清空和提交使用两秒 AX 操作超时，控件遍历保持 0.1 秒。解锁子进程通过固定退出码向服务端传递准备失败原因，不记录 PTY 内容。此修正已完成本机 macOS Release 构建。现场无密码准备诊断从两个空 `login` 窗口进入密码框已识别状态，随后因标准输入不是交互终端而停止，未收集密码；该次诊断期间系统报告有屏幕观察者，不能替代原失败环境下的远端连接验收。真实密码解锁仍待实机验收，未新增或运行测试，Windows CI 未运行。
 
-实现参考 `/Users/tommygreen/Documents/work/myremoteapp/apps/remote-cli/src/unlock_macos.rs`，在同一个 `yiterm` 进程中调用系统接口，不释放或启动其他解锁程序。支持已登录的当前控制台用户会话；不支持开机登录、FileVault 磁盘解锁、其他用户会话或通过 root 代替用户登录。
+实现参考 `/Users/tommygreen/Documents/work/myremoteapp/apps/remote-cli/src/unlock_macos.rs`，在同一个 `tenimon` 进程中调用系统接口，不释放或启动其他解锁程序。支持已登录的当前控制台用户会话；不支持开机登录、FileVault 磁盘解锁、其他用户会话或通过 root 代替用户登录。
 
 交互连接启动时发现锁屏，会先确认辅助功能权限、控制台用户和 Apple 签名的 `loginwindow`，识别当前用户的安全密码框后，才在现有 SSH 终端提示输入一次登录密码。输入不回显，Ctrl+C／Ctrl+]／Escape 取消，不接受命令行、环境变量、连接文件或钥匙串中的密码。只读模式和 `--share-list` 不索要密码；锁屏时需使用正常的交互共享命令解锁。
 
@@ -786,11 +788,11 @@ Mac 发送端与 Windows 观看端均需更新才能使用统一画布瓦片。�
 
 `--share-stats` 每五秒向 stderr 输出累计 Base64 负载字节数、更新瓦片数、本批编码与写入耗时、发送帧率上限、质量档位、缩放除数和帧内存；字节数不包含控制序列和 SSH 开销，耗时不是端到端显示延迟。需要保留日志时在远端重定向，例如 `--share-stats 2>share.log`，避免日志覆盖画面。
 
-macOS 构建由 `build.rs` 调用 Xcode Command Line Tools 中的 `swiftc -O -emit-library -static`，将 ScreenCaptureKit 采集代码直接链接到 `yiterm`。采集、窗口枚举和 Rust 编码均在同一个 `yiterm` 进程中执行，通过内存回调交付原生 BGRA 帧；不会释放或启动额外的采集可执行程序。旧版本生成的 `~/Library/Caches/yiterm/screen-capture/capture-*` 不再使用。远端无需安装 Swift 编译器；macOS 系统提供 Swift 运行时，采集要求 macOS 13+。Windows/Linux 构建不链接 macOS 采集代码。
+macOS 构建由 `build.rs` 调用 Xcode Command Line Tools 中的 `swiftc -O -emit-library -static`，将 ScreenCaptureKit 采集代码直接链接到 `tenimon`。采集、窗口枚举和 Rust 编码均在同一个 `tenimon` 进程中执行，通过内存回调交付原生 BGRA 帧；不会释放或启动额外的采集可执行程序。旧版本生成的 `~/Library/Caches/yiterm/screen-capture/capture-*` 不再使用。远端无需安装 Swift 编译器；macOS 系统提供 Swift 运行时，采集要求 macOS 13+。Windows/Linux 构建不链接 macOS 采集代码。
 
-权限由 ScreenCaptureKit 实际调用判定，不再因 `CGPreflightScreenCaptureAccess()` 返回 false 就提前拒绝运行。拒绝时保留 macOS 错误域、错误码和当前可执行文件路径；系统设置中同名的 `yiterm` 项不保证对应当前路径或编译签名。需要在「隐私与安全性 → 屏幕录制」中授权实际运行的程序，并重启该进程。SSH 登录本身不授予采集权限，也不创建可采集桌面；不同启动方式下的授权归属仍需实际环境确认，进程内采集不绕过系统授权。
+权限由 ScreenCaptureKit 实际调用判定，不再因 `CGPreflightScreenCaptureAccess()` 返回 false 就提前拒绝运行。拒绝时保留 macOS 错误域、错误码和当前可执行文件路径；系统设置中同名的 `tenimon` 项不保证对应当前路径或编译签名。需要在「隐私与安全性 → 屏幕录制」中授权实际运行的程序，并重启该进程。SSH 登录本身不授予采集权限，也不创建可采集桌面；不同启动方式下的授权归属仍需实际环境确认，进程内采集不绕过系统授权。
 
-SSH 下如果仍收到 `SCStreamErrorDomain (-3801)`，仅授权 `yiterm` 可能不够：macOS TCC 会沿启动链选择 responsible process。本机失败日志明确记录 `accessing=…/yiterm`，但 `AUTHREQ_SUBJECT` 为 `/usr/libexec/sshd-keygen-wrapper`，且 `yiterm` 的既有授权路径及签名与当前程序一致。此时在 Mac「隐私与安全性 → 屏幕与系统音频录制」点击 `+`，按 Cmd+Shift+G 输入 `/usr/libexec/sshd-keygen-wrapper`，添加并允许后断开、重新连接 SSH。该授权针对 SSH 启动链；「完全磁盘访问」不能代替录屏授权。权限必须由用户通过 macOS 授予，程序不修改 TCC 数据库，也不自动授予系统权限。
+SSH 下如果仍收到 `SCStreamErrorDomain (-3801)`，仅授权 `tenimon` 可能不够：macOS TCC 会沿启动链选择 responsible process。本机失败日志明确记录 `accessing=…/yiterm`，但 `AUTHREQ_SUBJECT` 为 `/usr/libexec/sshd-keygen-wrapper`，且 `tenimon` 的既有授权路径及签名与当前程序一致。此时在 Mac「隐私与安全性 → 屏幕与系统音频录制」点击 `+`，按 Cmd+Shift+G 输入 `/usr/libexec/sshd-keygen-wrapper`，添加并允许后断开、重新连接 SSH。该授权针对 SSH 启动链；「完全磁盘访问」不能代替录屏授权。权限必须由用户通过 macOS 授予，程序不修改 TCC 数据库，也不自动授予系统权限。
 
 本次键盘及解锁改动仅做本机 macOS Release 构建；未运行录屏、键盘、真实密码解锁或测试，Windows CI 尚未运行。
 
@@ -845,7 +847,7 @@ README 中量化后使用 `Z_HUFFMAN_ONLY` 的描述与所读源码已有差异�
   → 本地 YiTerm 解码并更新对应图片位置
 ```
 
-已增加远端命令入口 `yiterm --share-screen`，并提供显示器和窗口选择参数，具体用法见上文。用户可以在已经登录的 SSH 会话中运行，也可以通过 `ssh -t host <采集命令>` 启动。
+已增加远端命令入口 `tenimon --share-screen`，并提供显示器和窗口选择参数，具体用法见上文。用户可以在已经登录的 SSH 会话中运行，也可以通过 `ssh -t host <采集命令>` 启动。
 
 采集进程负责 macOS 屏幕录制权限检查和必要的 AppKit 上下文。远端必须有可采集的桌面会话；权限不足或桌面不可用时给出明确错误。签名身份、授权归属及 SSH 启动行为需在实际 macOS 环境人工确认，不能假定 SSH 登录就拥有采集权限。
 
@@ -923,7 +925,7 @@ macOS 使用透明标题栏，将窗口控制按钮和侧栏工具行合并，�
 
 YiTerm 普通屏幕与 Mac 虚拟屏统一使用 `yiterm-screen/4`，可连接 Windows、Linux X11 或 Mac 服务端；虚拟屏模式仅由 Mac 服务端支持。Tenimon 客户端需要使用相同握手和画面封装。没有 Windows 专用网络协议，Windows 管理员共享的锁屏解锁逻辑沿用原实现。
 
-Mac 虚拟屏是统一协议中显式开启的可选显示模式。启动入口仍为 `yiterm --share-screen --share-listen IP:PORT`，该连接不要指定 `--share-display` 或 `--share-window`。自有虚拟屏作为镜像组的画面源，原 Mac 主屏跟随它显示相同内容，远端直接采集虚拟屏；镜像建立失败会明确报错，不切换为独立空白扩展桌面。
+Mac 虚拟屏是统一协议中显式开启的可选显示模式。启动入口仍为 `tenimon --share-screen --share-listen IP:PORT`，该连接不要指定 `--share-display` 或 `--share-window`。自有虚拟屏作为镜像组的画面源，原 Mac 主屏跟随它显示相同内容，远端直接采集虚拟屏；镜像建立失败会明确报错，不切换为独立空白扩展桌面。
 
 YiTerm 观看端在 **Connect to YiTerm** 连接界面开启 **Mac virtual display** 即可请求 Mac 虚拟屏。此选项随连接配置保存，重新连接时保留；旧配置默认关闭。服务端启动命令保持不变；观看端使用统一协议握手，按窗口大小发送初始尺寸及后续尺寸更新，无需命令行参数。该选项需要 Mac 服务端支持虚拟屏协议，连接其他平台时不会自动回退为普通共享。
 
@@ -959,7 +961,7 @@ GPUI 观看端将浮动框的拖动状态放在独立视图中；拖动只更新
 
 ### 构建、诊断与验证范围
 
-服务端更新需停止旧进程，替换实际运行的二进制（如 `~/Downloads/yiterm`）后重新启动；仅重新连接 iPad 不会更新旧进程。编译产物为 `target/release/yiterm`。
+服务端更新需停止旧进程，替换实际运行的二进制（如 `~/Downloads/tenimon`）后重新启动；仅重新连接 iPad 不会更新旧进程。编译产物为 `target/release/tenimon`。
 
 成功开始虚拟屏采集时，日志记录实际采集的虚拟屏 ID、镜像源 ID 和输出像素尺寸。创建／注册／布局失败日志会指出阶段、系统错误码、虚拟屏 ID 和实际尺寸；辅助进程错误返回到客户端，初次失败会尝试恢复原主屏。失败的尺寸请求不会留在成功缓存中，后续可重新请求。
 
@@ -969,7 +971,7 @@ GPUI 观看端将浮动框的拖动状态放在独立视图中；拖动只更新
 
 ### Tenimon 扫码共享（Tailcat）
 
-**Settings → Terminal → Use yiterm-tailcat** 开关默认开启，修改后自动保存。关闭后，之后启动共享服务时不启动 `yiterm-tailcat`，也不自动弹出二维码；共享服务仍可通过 IP 地址直连。开关不改变正在运行的共享服务，需停止并重新启动共享才能应用；关闭期间不能生成新二维码。Reset Defaults 会恢复开启。配置文件（支持 `--config`）对应：
+**Settings → Terminal → Use tenimon-tailcat** 开关默认开启，修改后自动保存。关闭后，之后启动共享服务时不启动 `tenimon-tailcat`，也不自动弹出二维码；共享服务仍可通过 IP 地址直连。开关不改变正在运行的共享服务，需停止并重新启动共享才能应用；关闭期间不能生成新二维码。Reset Defaults 会恢复开启。配置文件（支持 `--config`）对应：
 
 ```toml
 [sharing]
@@ -993,13 +995,13 @@ use_tailcat = false
 
 ```sh
 python3 scripts/build_tailcat.py
-cargo build --release --bin yiterm
-./target/release/yiterm
+cargo build --release --bin tenimon
+./target/release/tenimon
 ```
 
 Go 1.27.4 自动下载，Tailcat 固定
 `b9491c13c63925af4119aca70bd21b1691ff3d5b`。不传目标时 helper 输出到
-`target/release/yiterm-tailcat`，与默认 Cargo Release 二进制相邻；CI 传入
+`target/release/tenimon-tailcat`，与默认 Cargo Release 二进制相邻；CI 传入
 Rust target 时输出到 `target/<target>/release/`。`scripts/package.py` 必须同时
 打包 helper，Mac app 放入 `Contents/MacOS` 并一同签名，Windows／Linux 与主程序
 相邻。Windows helper 只在 Windows CI runner 构建，本机不交叉编译 Windows。
@@ -1141,11 +1143,11 @@ Base64 编解码；实际带宽收益取决于内容与输出分块，不能视�
 在已启动共享、二维码准备完成后，可以从同一桌面用户的命令行读取当前链接：
 
 ```sh
-yiterm --share-link
+tenimon --share-link
 # 多个共享实例时指定端口
-yiterm --share-link --share-link-port 9443
+tenimon --share-link --share-link-port 9443
 # macOS 直接复制到剪贴板
-yiterm --share-link | pbcopy
+tenimon --share-link | pbcopy
 ```
 
 命令成功时 stdout 只输出链接，不启动第二个桌面或生成新邀请码。未共享、准备中、

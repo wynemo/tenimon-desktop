@@ -14,7 +14,7 @@ use std::{
 };
 
 const HELPER_ARG: &str = "--internal-apply-update";
-const RELEASES_URL: &str = "https://github.com/wynemo/yiterm/releases";
+const RELEASES_URL: &str = "https://github.com/wynemo/tenimon-desktop/releases";
 
 pub enum State {
     Idle,
@@ -134,7 +134,7 @@ fn check() -> Result<State> {
     platform()?;
     let releases = self_update::backends::github::Update::configure()
         .repo_owner("wynemo")
-        .repo_name("yiterm")
+        .repo_name("tenimon-desktop")
         .bin_name(executable())
         .current_version(env!("CARGO_PKG_VERSION"))
         .timeout(Duration::from_secs(20))
@@ -166,16 +166,16 @@ fn platform() -> Result<&'static str> {
 
 fn executable() -> &'static str {
     if cfg!(windows) {
-        "yiterm.exe"
+        "tenimon.exe"
     } else {
-        "yiterm"
+        "tenimon"
     }
 }
 
 fn package_root(release: &Release) -> Result<String> {
     // Parse before using the remote version in any path.
     let version = semver::Version::parse(release.version())?;
-    Ok(format!("yiterm-{version}-{}", platform()?))
+    Ok(format!("tenimon-{version}-{}", platform()?))
 }
 
 fn release_assets(release: &Release) -> Result<(ReleaseAsset, ReleaseAsset)> {
@@ -338,14 +338,14 @@ fn payload_files(root: &Path) -> Result<Vec<PathBuf>> {
 fn validate_payload(root: &Path, files: &[PathBuf]) -> Result<()> {
     let required: &[&str] = if cfg!(windows) {
         &[
-            "yiterm.exe",
+            "tenimon.exe",
             "bin/ssh.exe",
             "bin/mosh.exe",
             "conpty.dll",
             "OpenConsole.exe",
         ]
     } else {
-        &["yiterm"]
+        &["tenimon"]
     };
     for name in required {
         ensure!(
@@ -380,7 +380,7 @@ impl Prepared {
             target: self.target,
             payload: root
                 .join("payload")
-                .join(format!("yiterm-{}-{}", self.version, platform()?)),
+                .join(format!("tenimon-{}-{}", self.version, platform()?)),
             files: self.files,
             args: std::env::args_os().skip(1).collect(),
             cwd: std::env::current_dir()?,
