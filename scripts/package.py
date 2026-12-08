@@ -134,7 +134,7 @@ def main() -> None:
         cwd=ROOT, text=True,
     ))
     version = next(package["version"] for package in metadata["packages"]
-                   if package["name"] == "yiterm" and package["id"] in metadata["workspace_members"])
+                   if package["name"] == "tenimon" and package["id"] in metadata["workspace_members"])
     binary = ROOT / "target" / args.target / "release" / executable
     verify_binary(binary.read_bytes(), args.target)
     helper = binary.parent / ("tenimon-tailcat.exe" if args.target.endswith("windows-msvc") else "tenimon-tailcat")

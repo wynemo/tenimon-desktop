@@ -10881,7 +10881,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "yiterm"
+name = "tenimon"
 version = "0.0.34"
 dependencies = [
  "aes 0.8.4",
