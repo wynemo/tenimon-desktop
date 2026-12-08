@@ -4,7 +4,19 @@ use std::os::fd::RawFd;
 use tokio::io::unix::AsyncFd;
 
 fn capture_command(o: &Options, virtual_display: Option<u32>) -> Result<CommandBuilder> {
-    let mut command = CommandBuilder::new(std::env::current_exe()?);
+    // portable-pty connects stderr and stdout to the same PTY. Native macOS
+    // diagnostics can otherwise land in the middle of a Kitty Base64 chunk.
+    // Redirect before exec so even framework startup messages stay off-wire.
+    let directory = std::env::var_os("YITERM_LOG_DIRECTORY")
+        .map(std::path::PathBuf::from)
+        .map(Ok)
+        .unwrap_or_else(crate::logging::default_directory)?;
+    std::fs::create_dir_all(&directory)?;
+    let diagnostics = crate::logging::current_log_path(&directory);
+    let mut command = CommandBuilder::new("/bin/sh");
+    command.args(["-c", "exec \"$@\" 2>>\"$YITERM_CAPTURE_STDERR\"", "yiterm-capture"]);
+    command.arg(std::env::current_exe()?);
+    command.env("YITERM_CAPTURE_STDERR", diagnostics);
     command.arg("--share-screen");
     for (flag, value) in [
         ("--share-display", o.share_display),
