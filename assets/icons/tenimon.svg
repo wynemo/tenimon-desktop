@@ -1,12 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 48 48" shape-rendering="crispEdges" role="img" aria-labelledby="title desc">
   <title id="title">Tenimon pixel icon</title>
   <desc id="desc">A silver portal around a neon blue terminal, drawn on a 48 by 48 grid.</desc>
-  <g id="background">
-    <rect width="48" height="48" fill="#060b18"/>
-    <path fill="#091327" d="M10 10h28v32H10z"/>
-    <path fill="#0a1f43" d="M12 35h24v6H12z"/>
-    <path fill="#0b3476" d="M13 35h22v4H13z"/>
-  </g>
   <g id="recess">
     <path fill="#102339" d="M11 7h26v33h-1v-2h-1v-2H13v2h-1v2h-1z"/>
     <path fill="#123966" d="M12 8h24v29h-1v-2H13v2h-1z"/>
