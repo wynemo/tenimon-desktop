@@ -497,9 +497,12 @@ impl Graphics {
             !self.anonymous.contains(id) || self.placements.iter().any(|p| p.image == *id)
         });
         self.anonymous.retain(|id| self.images.contains_key(id));
-        self.canvas_images.retain(|id, _| {
-            self.images.contains_key(id) && self.placements.iter().any(|p| p.image == *id)
-        });
+        // Terminal resize drops anchors before the sender can re-place tiles.
+        // Keep addressable canvas baselines across that gap: subsequent uploads
+        // may contain only a patch or residual, and layout-only commands still
+        // need the accumulated tile. Explicit deletion and cache eviction remove
+        // baselines together with their images.
+        self.canvas_images.retain(|id, _| self.images.contains_key(id));
         self.delta_images.retain(|id| self.images.contains_key(id));
         self.replay_pending.retain(|id, _| self.images.contains_key(id));
     }
