@@ -262,6 +262,15 @@ impl TerminalSession {
             self.term.resize(size);
             self.size = size;
         }
+        if self.screen_input_active()
+            && !popup_blocks_input
+            && let Some(pos) = ctx.input(|i| i.pointer.hover_pos()).filter(|pos| rect.contains(*pos))
+        {
+            self.ime_pointer = Some([
+                (pos.x - rect.left()) / rect.width().max(1.0),
+                (pos.y - rect.top()) / rect.height().max(1.0),
+            ]);
+        }
         let hovered = ui.rect_contains_pointer(rect);
         let scroll = if hovered && !popup_blocks_input {
             ctx.input(|i| i.smooth_scroll_delta.y)
@@ -672,8 +681,16 @@ impl TerminalSession {
             }
         }
         let point = content.cursor.point;
-        let cursor_pos =
-            rect.min + Vec2::new(point.column.0 as f32 * cell.x, point.line.0 as f32 * cell.y);
+        let cursor_pos = if self.screen_input_active()
+            && let Some([x, y]) = self.ime_pointer
+        {
+            rect.min + Vec2::new(
+                (rect.width() * x).min((rect.width() - cell.x).max(0.0)),
+                (rect.height() * y).min((rect.height() - cell.y).max(0.0)),
+            )
+        } else {
+            rect.min + Vec2::new(point.column.0 as f32 * cell.x, point.line.0 as f32 * cell.y)
+        };
         let cursor_rect = Rect::from_min_size(cursor_pos, cell);
         if focused {
             ctx.output_mut(|output| {

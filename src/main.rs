@@ -158,6 +158,8 @@ struct TerminalSession {
     paste_sender: mpsc::Sender<Result<PasteResult>>,
     paste_busy: bool,
     ime_preedit: String,
+    // Last pointer position relative to this pane, retained across layout changes.
+    ime_pointer: Option<[f32; 2]>,
     mouse_button: Option<PointerButton>,
     selecting: bool,
     pending_clipboard: Option<String>,
@@ -374,6 +376,7 @@ impl TerminalSession {
             paste_sender,
             paste_busy: false,
             ime_preedit: String::new(),
+            ime_pointer: None,
             mouse_button: None,
             selecting: false,
             pending_clipboard: None,

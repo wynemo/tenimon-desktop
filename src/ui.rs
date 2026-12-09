@@ -1460,6 +1460,8 @@ impl TerminalUi {
             cx.notify();
             return;
         }
+        let pane = self.app.tabs[self.app.active].focused_mut();
+        remember_ime_pointer(pane, geo.terminal, event.position);
         let cell = self.cell;
         let (pos, side, report, link) = {
             let pane = self.app.tabs[self.app.active].focused();
@@ -1584,6 +1586,10 @@ impl TerminalUi {
         };
         let cell = self.cell;
         let pane = &mut self.app.tabs[self.app.active].panes[geo.index];
+        remember_ime_pointer(pane, geo.terminal, event.position);
+        if pane.screen_input_active() && !pane.ime_preedit.is_empty() {
+            cx.notify();
+        }
         let (pos, side) = selection_point(
             geo.terminal,
             cell,
@@ -2154,6 +2160,18 @@ fn paint_terminal(
         blink_visible = !pane.cursor_settings.blinking
             || pane.cursor_blink_started.elapsed().as_millis() % 1000 < 500,
         "Terminal cursor paint conditions");
+    if focused && offset == 0 && !pane.ime_preedit.is_empty() {
+        paint_text(
+            &pane.font_settings,
+            &pane.ime_preedit,
+            ime_bounds(pane, rect, cell).origin,
+            cell.height,
+            theme.foreground(),
+            None,
+            window,
+            cx,
+        );
+    }
     if focused && offset == 0 && pane.term.mode().contains(TermMode::SHOW_CURSOR) {
         let cursor = content.cursor.point;
         let mut bounds = cell_rect(
@@ -2167,18 +2185,6 @@ fn paint_terminal(
                 1
             },
         );
-        if !pane.ime_preedit.is_empty() {
-            paint_text(
-                &pane.font_settings,
-                &pane.ime_preedit,
-                bounds.origin,
-                cell.height,
-                theme.foreground(),
-                None,
-                window,
-                cx,
-            );
-        }
         if !pane.cursor_settings.blinking
             || pane.cursor_blink_started.elapsed().as_millis() % 1000 < 500
         {
@@ -2213,6 +2219,31 @@ fn paint_terminal(
         }
     }
 }
+fn remember_ime_pointer(pane: &mut TerminalSession, rect: Rect, pos: UiPoint<Pixels>) {
+    if pane.screen_input_active() && rect.contains(&pos) {
+        pane.ime_pointer = Some([
+            f32::from(pos.x - rect.left()) / f32::from(rect.size.width).max(1.),
+            f32::from(pos.y - rect.top()) / f32::from(rect.size.height).max(1.),
+        ]);
+    }
+}
+
+fn ime_bounds(pane: &TerminalSession, rect: Rect, cell: gpui::Size<Pixels>) -> Rect {
+    if pane.screen_input_active()
+        && let Some([x, y]) = pane.ime_pointer
+    {
+        return Bounds::new(
+            point(
+                rect.left() + (rect.size.width * x).min((rect.size.width - cell.width).max(px(0.))),
+                rect.top() + (rect.size.height * y).min((rect.size.height - cell.height).max(px(0.))),
+            ),
+            cell,
+        );
+    }
+    let p = pane.term.grid().cursor.point;
+    cell_rect(rect.origin, cell, p.column.0, p.line.0.max(0) as usize, 1)
+}
+
 fn cell_rect(
     origin: UiPoint<Pixels>,
     cell: gpui::Size<Pixels>,
@@ -5037,14 +5068,7 @@ impl EntityInputHandler for TerminalUi {
     ) -> Option<Rect> {
         let tab = &self.app.tabs[self.app.active];
         let geo = self.panes.iter().find(|g| g.index == tab.active)?;
-        let p = tab.focused().term.grid().cursor.point;
-        Some(cell_rect(
-            geo.terminal.origin,
-            self.cell,
-            p.column.0,
-            p.line.0.max(0) as usize,
-            1,
-        ))
+        Some(ime_bounds(tab.focused(), geo.terminal, self.cell))
     }
     fn character_index_for_point(
         &mut self,
