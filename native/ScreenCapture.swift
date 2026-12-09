@@ -475,10 +475,18 @@ func keyboardFlags(_ modifiers: UInt32) -> CGEventFlags {
     if modifiers & 8 != 0 { flags.insert(.maskCommand) }
     return flags
 }
-func postKey(_ code: CGKeyCode, _ flags: CGEventFlags) {
+func postKey(_ code: CGKeyCode, _ flags: CGEventFlags, _ controlCharacter: UInt16? = nil) {
     guard let down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true),
           let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false) else { return }
-    for event in [down, up] { event.flags = flags; event.post(tap: .cghidEventTap) }
+    for event in [down, up] {
+        event.flags = flags
+        // Setting flags after CGEvent creation does not translate its text.
+        // Terminals also need the control character (e.g. ETX for Ctrl+C).
+        if var character = controlCharacter {
+            event.keyboardSetUnicodeString(stringLength: 1, unicodeString: &character)
+        }
+        event.post(tap: .cghidEventTap)
+    }
 }
 // UTF-16 chunks never split a surrogate pair. No clipboard or credential storage.
 func postText(_ text: String, _ flags: CGEventFlags = []) {
@@ -521,6 +529,13 @@ public func keyCapture(_ code: UInt32, _ modifiers: UInt32) {
             0xe016:98, 0xe017:100, 0xe018:101, 0xe019:109, 0xe01a:103, 0xe01b:111]
         if let key = special[code] { postKey(key, flags); return }
         guard let scalar = UnicodeScalar(code) else { return }
+        let controlCharacter: UInt16?
+        if flags.contains(.maskControl) && !flags.contains(.maskCommand),
+           code == 32 || (64...95).contains(code) || (97...122).contains(code) {
+            controlCharacter = UInt16(code & 0x1f)
+        } else {
+            controlCharacter = nil
+        }
         var character = Character(scalar)
         if character.isUppercase { character = Character(String(character).lowercased()); flags.insert(.maskShift) }
         let shifted = Array("~!@#$%^&*()_+{}|:\"<>?")
@@ -532,7 +547,7 @@ public func keyCapture(_ code: UInt32, _ modifiers: UInt32) {
             "6":22,"5":23,"=":24,"9":25,"7":26,"-":27,"8":28,"0":29,
             "]":30,"o":31,"u":32,"[":33,"i":34,"p":35,"l":37,"j":38,"'":39,"k":40,
             ";":41,"\\":42,",":43,"/":44,"n":45,"m":46,".":47," ":49,"`":50]
-        if let key = keys[character] { postKey(key, flags) }
+        if let key = keys[character] { postKey(key, flags, controlCharacter) }
         else { postText(String(scalar), flags) }
     }
 }
