@@ -284,6 +284,33 @@ impl DirectXRenderer {
     }
 
     pub(crate) fn draw(&mut self, scene: &Scene) -> Result<()> {
+        // Upload each scene array once. WRITE_DISCARD per batch makes the driver
+        // retain another copy of the entire buffer while earlier draws use it.
+        self.pipelines.shadow_pipeline.update_buffer(
+            &self.devices.device,
+            &self.devices.device_context,
+            &scene.shadows,
+        )?;
+        self.pipelines.quad_pipeline.update_buffer(
+            &self.devices.device,
+            &self.devices.device_context,
+            &scene.quads,
+        )?;
+        self.pipelines.underline_pipeline.update_buffer(
+            &self.devices.device,
+            &self.devices.device_context,
+            &scene.underlines,
+        )?;
+        self.pipelines.mono_sprites.update_buffer(
+            &self.devices.device,
+            &self.devices.device_context,
+            &scene.monochrome_sprites,
+        )?;
+        self.pipelines.poly_sprites.update_buffer(
+            &self.devices.device,
+            &self.devices.device_context,
+            &scene.polychrome_sprites,
+        )?;
         self.pre_draw()?;
         for batch in scene.batches() {
             match batch {
@@ -361,11 +388,9 @@ impl DirectXRenderer {
         if shadows.is_empty() {
             return Ok(());
         }
-        self.pipelines.shadow_pipeline.update_buffer(
-            &self.devices.device,
-            &self.devices.device_context,
-            shadows,
-        )?;
+        self.pipelines
+            .shadow_pipeline
+            .select_batch(&self.devices.device, shadows.len())?;
         self.pipelines.shadow_pipeline.draw(
             &self.devices.device_context,
             &self.resources.viewport,
@@ -380,11 +405,9 @@ impl DirectXRenderer {
         if quads.is_empty() {
             return Ok(());
         }
-        self.pipelines.quad_pipeline.update_buffer(
-            &self.devices.device,
-            &self.devices.device_context,
-            quads,
-        )?;
+        self.pipelines
+            .quad_pipeline
+            .select_batch(&self.devices.device, quads.len())?;
         self.pipelines.quad_pipeline.draw(
             &self.devices.device_context,
             &self.resources.viewport,
@@ -506,11 +529,9 @@ impl DirectXRenderer {
         if underlines.is_empty() {
             return Ok(());
         }
-        self.pipelines.underline_pipeline.update_buffer(
-            &self.devices.device,
-            &self.devices.device_context,
-            underlines,
-        )?;
+        self.pipelines
+            .underline_pipeline
+            .select_batch(&self.devices.device, underlines.len())?;
         self.pipelines.underline_pipeline.draw(
             &self.devices.device_context,
             &self.resources.viewport,
@@ -529,11 +550,9 @@ impl DirectXRenderer {
         if sprites.is_empty() {
             return Ok(());
         }
-        self.pipelines.mono_sprites.update_buffer(
-            &self.devices.device,
-            &self.devices.device_context,
-            sprites,
-        )?;
+        self.pipelines
+            .mono_sprites
+            .select_batch(&self.devices.device, sprites.len())?;
         let texture_view = self.atlas.get_texture_view(texture_id);
         self.pipelines.mono_sprites.draw_with_texture(
             &self.devices.device_context,
@@ -553,11 +572,9 @@ impl DirectXRenderer {
         if sprites.is_empty() {
             return Ok(());
         }
-        self.pipelines.poly_sprites.update_buffer(
-            &self.devices.device,
-            &self.devices.device_context,
-            sprites,
-        )?;
+        self.pipelines
+            .poly_sprites
+            .select_batch(&self.devices.device, sprites.len())?;
         let texture_view = self.atlas.get_texture_view(texture_id);
         self.pipelines.poly_sprites.draw_with_texture(
             &self.devices.device_context,
@@ -868,6 +885,10 @@ struct PipelineState<T> {
     fragment: ID3D11PixelShader,
     buffer: ID3D11Buffer,
     buffer_size: usize,
+    uploaded_len: usize,
+    batch_offset: usize,
+    batch_index: usize,
+    batch_views: Vec<(usize, usize, ID3D11ShaderResourceView)>,
     view: [Option<ID3D11ShaderResourceView>; 1],
     blend_state: ID3D11BlendState,
     _marker: std::marker::PhantomData<T>,
@@ -898,6 +919,10 @@ impl<T> PipelineState<T> {
             fragment,
             buffer,
             buffer_size,
+            uploaded_len: 0,
+            batch_offset: 0,
+            batch_index: 0,
+            batch_views: Vec::new(),
             view,
             blend_state,
             _marker: std::marker::PhantomData,
@@ -910,8 +935,20 @@ impl<T> PipelineState<T> {
         device_context: &ID3D11DeviceContext,
         data: &[T],
     ) -> Result<()> {
+        self.uploaded_len = 0;
+        self.batch_offset = 0;
+        // Retain only views used by the preceding frame; reuse stable batches
+        // without accumulating views as the scene changes.
+        self.batch_views.truncate(self.batch_index);
+        self.batch_index = 0;
+        if data.is_empty() {
+            return Ok(());
+        }
         if self.buffer_size < data.len() {
-            let new_buffer_size = data.len().next_power_of_two();
+            let new_buffer_size = data
+                .len()
+                .checked_next_power_of_two()
+                .context("Scene buffer capacity overflow")?;
             log::info!(
                 "Updating {} buffer size from {} to {}",
                 self.label,
@@ -923,8 +960,57 @@ impl<T> PipelineState<T> {
             self.buffer = buffer;
             self.view = view;
             self.buffer_size = new_buffer_size;
+            self.batch_views.clear();
         }
-        update_buffer(device_context, &self.buffer, data)
+        update_buffer(device_context, &self.buffer, data)?;
+        self.uploaded_len = data.len();
+        Ok(())
+    }
+
+    fn select_batch(&mut self, device: &ID3D11Device, count: usize) -> Result<()> {
+        let end = self
+            .batch_offset
+            .checked_add(count)
+            .filter(|end| *end <= self.uploaded_len)
+            .context("Scene batch exceeds uploaded buffer")?;
+        if let Some((_, _, view)) = self
+            .batch_views
+            .get(self.batch_index)
+            .filter(|(offset, len, _)| *offset == self.batch_offset && *len == count)
+        {
+            self.view = [Some(view.clone())];
+            self.batch_index += 1;
+            self.batch_offset = end;
+            return Ok(());
+        }
+        // SV_InstanceID starts at zero for each draw in D3D11. Offset the SRV
+        // instead of StartInstanceLocation so all existing shaders stay correct.
+        let desc = D3D11_SHADER_RESOURCE_VIEW_DESC {
+            Format: DXGI_FORMAT_UNKNOWN,
+            ViewDimension: D3D_SRV_DIMENSION_BUFFER,
+            Anonymous: D3D11_SHADER_RESOURCE_VIEW_DESC_0 {
+                Buffer: D3D11_BUFFER_SRV {
+                    Anonymous1: D3D11_BUFFER_SRV_0 {
+                        FirstElement: u32::try_from(self.batch_offset)?,
+                    },
+                    Anonymous2: D3D11_BUFFER_SRV_1 {
+                        NumElements: u32::try_from(count)?,
+                    },
+                },
+            },
+        };
+        let mut view = None;
+        unsafe { device.CreateShaderResourceView(&self.buffer, Some(&desc), Some(&mut view))? };
+        let batch_view = (self.batch_offset, count, view.as_ref().unwrap().clone());
+        if let Some(slot) = self.batch_views.get_mut(self.batch_index) {
+            *slot = batch_view;
+        } else {
+            self.batch_views.push(batch_view);
+        }
+        self.view = [view];
+        self.batch_index += 1;
+        self.batch_offset = end;
+        Ok(())
     }
 
     fn draw(
@@ -1319,7 +1405,10 @@ fn create_buffer(
     buffer_size: usize,
 ) -> Result<ID3D11Buffer> {
     let desc = D3D11_BUFFER_DESC {
-        ByteWidth: (element_size * buffer_size) as u32,
+        ByteWidth: element_size
+            .checked_mul(buffer_size)
+            .and_then(|bytes| u32::try_from(bytes).ok())
+            .context("Scene buffer exceeds Direct3D buffer size")?,
         Usage: D3D11_USAGE_DYNAMIC,
         BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
         CPUAccessFlags: D3D11_CPU_ACCESS_WRITE.0 as u32,
