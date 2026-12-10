@@ -8,6 +8,8 @@ English | [简体中文](readme.zhcn.md)
 
 A lightweight native terminal for macOS, Windows and Linux.
 
+The Tenimon mobile beta for iPhone and iPad is available on [TestFlight](https://testflight.apple.com/join/qmzbVfze). This round focuses on testing the Tenimon graphical remote connection protocol, including connection stability, display smoothness and input responsiveness. Feedback is welcome via TestFlight.
+
 ![tenimon on Windows, using the light theme with a remote session](assets/screenshots/tenimon-windows.png)
 
 ## Download and run

@@ -8,6 +8,8 @@
 
 轻量原生终端，支持 macOS、Windows 和 Linux。
 
+Tenimon 移动端（iPhone / iPad）已开放 [TestFlight 测试](https://testflight.apple.com/join/qmzbVfze)，本轮主要测试 Tenimon 图形化远程连接协议，欢迎体验连接稳定性、画面流畅度和操作响应，并通过 TestFlight 反馈问题。
+
 ![tenimon 在 Windows 上运行，使用浅色主题连接远端会话](assets/screenshots/tenimon-windows.png)
 
 ## 下载运行
