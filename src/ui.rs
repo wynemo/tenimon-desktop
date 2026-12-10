@@ -2805,7 +2805,16 @@ impl Render for TerminalUi {
                             .child(self.workspace_toggle(cx))
                     })
                     .child(Icon::new(IconName::Folder).size(px(16.)))
-                    .child(workspace_name),
+                    .child(div().min_w_0().truncate().child(workspace_name))
+                    .child(div().flex_1().h_full().on_mouse_down(
+                        MouseButton::Left,
+                        |event, window, cx| {
+                            if event.click_count == 2 {
+                                window.zoom_window();
+                                cx.stop_propagation();
+                            }
+                        },
+                    )),
             )
             .child(tabs);
         if let Some(error) = &self.app.error {
