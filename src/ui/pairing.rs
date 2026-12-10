@@ -124,7 +124,7 @@ impl TerminalUi {
             .flex_col()
             .items_center()
             .gap(px(8.))
-            .text_size(px(12.));
+            .text_size(gpui::rems(1.));
         match host.pairing.status() {
             Status::Disabled => body = body.child("tenimon-tailcat is disabled in Settings → Terminal. Connect directly using the sharing address."),
             Status::Starting => body = body.child("Preparing encrypted connection…"),
@@ -146,7 +146,7 @@ impl TerminalUi {
                             if let Some(host) = &mut this.share_host { host.pairing.mark_copied(); }
                             cx.notify();
                         })))
-                    .child(div().text_size(px(11.)).text_color(theme.tab_icon())
+                    .child(div().text_size(gpui::rems(11. / 12.)).text_color(theme.tab_icon())
                         .child("Keep this code private."));
             }
         }
@@ -217,7 +217,7 @@ impl TerminalUi {
             .font_family(self.app.font_settings.ui_family.clone())
             .bg(theme.background())
             .text_color(theme.foreground())
-            .text_size(px(12.));
+            .text_size(gpui::rems(1.));
         let devices = if let Some(host) = &self.share_host {
             host.pairing.devices()
         } else {
@@ -276,10 +276,10 @@ impl TerminalUi {
                         ))
                         .child(
                             div()
-                                .text_size(px(11.))
+                                .text_size(gpui::rems(11. / 12.))
                                 .child(format!("{} · Tenimon {}", device.os, device.version)),
                         )
-                        .child(div().text_size(px(11.)).child(format!(
+                        .child(div().text_size(gpui::rems(11. / 12.)).child(format!(
                             "Joined {} · Last connected {}",
                             direct_share::pairing::timestamp(device.joined),
                             direct_share::pairing::timestamp(device.last_seen)

@@ -334,7 +334,7 @@ impl TerminalUi {
             )
             .child(list)
             .when(!notice.is_empty(), |d| {
-                d.child(div().p(px(6.)).text_size(px(12.)).child(notice))
+                d.child(div().p(px(6.)).text_size(gpui::rems(1.)).child(notice))
             })
             .into_any_element()
     }

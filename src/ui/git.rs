@@ -499,7 +499,7 @@ impl TerminalUi {
                                             .items_center()
                                             .gap(px(4.))
                                             .overflow_hidden()
-                                            .text_size(px(12.))
+                                            .text_size(gpui::rems(1.))
                                             .text_color(theme.palette(8))
                                             .child(div().flex_1().min_w_0().truncate().child(
                                                 if section == Section::Unstaged {
@@ -577,7 +577,7 @@ impl TerminalUi {
                                                     .items_center()
                                                     .justify_center()
                                                     .rounded(px(3.))
-                                                    .text_size(px(11.))
+                                                    .text_size(gpui::rems(11. / 12.))
                                                     .text_color(color)
                                                     .bg(gpui::Hsla::from(color).opacity(0.1))
                                                     .child(change.mark.label()),
@@ -702,8 +702,8 @@ impl TerminalUi {
                         .min_h(px(30.))
                         .flex_shrink_0()
                         .p(px(6.))
-                        .text_size(px(12.))
-                        .line_height(px(18.))
+                        .text_size(gpui::rems(1.))
+                        .line_height(gpui::rems(1.5))
                         .child(message),
                 )
             })

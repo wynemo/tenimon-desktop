@@ -39,7 +39,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tenimon::backend::{Color as Rgba, PointerButton, Repaint, rgb};
-const TERMINAL_FONT_SIZE: f32 = 16.0;
+const TERMINAL_FONT_SIZE: f32 = 13.0;
 const TERMINAL_LINE_HEIGHT: f32 = 1.3;
 const MAX_OSC52_CLIPBOARD_BYTES: usize = 1024 * 1024;
 fn rgb_bytes(r: u8, g: u8, b: u8) -> Rgba {

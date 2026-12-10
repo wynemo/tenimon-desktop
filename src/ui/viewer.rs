@@ -249,8 +249,8 @@ impl TerminalUi {
             .overflow_hidden()
             .whitespace_nowrap()
             .font_family("Lilex")
-            .text_size(px(12.))
-            .line_height(px(21.));
+            .text_size(gpui::rems(1.))
+            .line_height(gpui::rems(21. / 12.));
         if matches!(row.kind, Kind::Hunk) {
             return line
                 .bg(gpui::Hsla::from(theme.border()).opacity(0.25))
@@ -588,7 +588,7 @@ impl TerminalUi {
                 d.child(
                     div()
                         .p(px(10.))
-                        .text_size(px(11.))
+                        .text_size(gpui::rems(11. / 12.))
                         .text_color(theme.palette(8))
                         .child(notice),
                 )

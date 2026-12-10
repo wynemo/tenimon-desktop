@@ -89,7 +89,7 @@ impl Render for VirtualScreenPanel {
             .border_color(theme.border())
             .bg(theme.surface())
             .text_color(theme.foreground())
-            .text_size(px(12.))
+            .text_size(gpui::rems(1.))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())

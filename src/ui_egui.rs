@@ -15,7 +15,7 @@ fn terminal_tab(
     };
     let mut job = egui::text::LayoutJob::simple_singleline(
         title.to_owned(),
-        FontId::proportional(16.),
+        egui::TextStyle::Body.resolve(ui.style()),
         title_color,
     );
     job.wrap.max_width = TAB_TITLE_MAX_WIDTH;
@@ -1318,6 +1318,7 @@ impl eframe::App for TerminalApp {
                 {
                     configure_fonts_for(ctx, &self.font_settings);
                 }
+                configure_ui_size(ctx, self.font_settings.ui_size);
                 ctx.set_visuals(self.theme.visuals());
                 let result = self
                     .args
@@ -1696,8 +1697,8 @@ fn settings_row(
             Vec2::new(label_width, 0.0),
             egui::Layout::top_down(egui::Align::Min),
             |ui| {
-                ui.label(egui::RichText::new(title).size(12.0));
-                ui.label(egui::RichText::new(detail).size(11.0).weak());
+                ui.label(egui::RichText::new(title));
+                ui.label(egui::RichText::new(detail).small().weak());
             },
         );
         ui.allocate_ui_with_layout(
@@ -2042,6 +2043,41 @@ fn show_appearance_settings(
     ui.separator();
     settings_row(
         ui,
+        "UI Font Size",
+        "Interface text size in pixels, from 8 to 48.",
+        148.0,
+        |ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            if ui
+                .add_enabled(
+                    font.ui_size > 8.0,
+                    egui::Button::new("−").min_size(Vec2::new(30.0, 28.0)),
+                )
+                .clicked()
+            {
+                font.ui_size = (font.ui_size - 1.0).max(8.0);
+            }
+            ui.add_sized(
+                [82.0, 28.0],
+                egui::DragValue::new(&mut font.ui_size)
+                    .range(8.0..=48.0)
+                    .speed(1.0)
+                    .suffix(" px"),
+            );
+            if ui
+                .add_enabled(
+                    font.ui_size < 48.0,
+                    egui::Button::new("+").min_size(Vec2::new(30.0, 28.0)),
+                )
+                .clicked()
+            {
+                font.ui_size = (font.ui_size + 1.0).min(48.0);
+            }
+        },
+    );
+    ui.separator();
+    settings_row(
+        ui,
         "Theme",
         "Choose the window and terminal appearance.",
         148.0,
@@ -2258,7 +2294,7 @@ fn show_settings(
                 .show(ctx, |ui| {
                     ui.style_mut()
                         .text_styles
-                        .insert(egui::TextStyle::Button, FontId::proportional(12.0));
+                        .insert(egui::TextStyle::Button, FontId::proportional(font.ui_size));
                     ui.spacing_mut().button_padding = Vec2::new(10.0, 8.0);
                     for (value, label) in [(false, "Appearance"), (true, "Terminal")] {
                         let button = egui::Button::new(label).selected(terminal == value);
@@ -2277,17 +2313,17 @@ fn show_settings(
                 .show(ctx, |ui| {
                     ui.style_mut()
                         .text_styles
-                        .insert(egui::TextStyle::Body, FontId::proportional(12.0));
+                        .insert(egui::TextStyle::Body, FontId::proportional(font.ui_size));
                     ui.style_mut()
                         .text_styles
-                        .insert(egui::TextStyle::Button, FontId::proportional(12.0));
+                        .insert(egui::TextStyle::Button, FontId::proportional(font.ui_size));
                     ui.spacing_mut().button_padding = Vec2::new(8.0, 5.0);
                     egui::TopBottomPanel::bottom("settings-footer").show_inside(ui, |ui| {
                         ui.add_space(12.0);
                         ui.horizontal(|ui| {
                             ui.label(
                                 egui::RichText::new("Changes are saved automatically.")
-                                    .size(11.0)
+                                    .small()
                                     .weak(),
                             );
                             ui.with_layout(
@@ -2309,7 +2345,6 @@ fn show_settings(
                     });
                     ui.label(
                         egui::RichText::new(if terminal { "Terminal" } else { "Appearance" })
-                            .size(12.0)
                             .strong(),
                     );
                     ui.add_space(12.0);
@@ -2712,7 +2747,20 @@ fn configure_fonts(ctx: &egui::Context) {
     configure_fonts_for(ctx, &settings::FontSettings::default());
 }
 
+fn configure_ui_size(ctx: &egui::Context, size: f32) {
+    ctx.all_styles_mut(|style| {
+        for (kind, font) in &mut style.text_styles {
+            font.size = match kind {
+                egui::TextStyle::Heading => size * 1.5,
+                egui::TextStyle::Small => size * 11.0 / 12.0,
+                _ => size,
+            };
+        }
+    });
+}
+
 fn configure_fonts_for(ctx: &egui::Context, settings: &settings::FontSettings) {
+    configure_ui_size(ctx, settings.ui_size);
     let mut fonts = egui::FontDefinitions::default();
     fonts.font_data.insert(
         "IBM Plex Sans".into(),
@@ -3068,7 +3116,7 @@ fn sidebar_row(
         egui::pos2(x + 42., y),
         egui::Align2::LEFT_CENTER,
         name,
-        FontId::proportional(13.),
+        egui::TextStyle::Body.resolve(ui.style()),
         color,
     );
     if let Some(badge) = badge {
@@ -3076,7 +3124,7 @@ fn sidebar_row(
             egui::pos2(rect.right() - 12., y),
             egui::Align2::RIGHT_CENTER,
             badge,
-            FontId::proportional(12.),
+            egui::TextStyle::Small.resolve(ui.style()),
             color,
         );
     }
@@ -3160,7 +3208,7 @@ impl TerminalApp {
                                 let active = self.files_settings.mode == mode;
                                 let response = ui.add_sized(
                                     [68., 32.],
-                                    egui::Button::new(egui::RichText::new(label).size(13.).color(
+                                    egui::Button::new(egui::RichText::new(label).color(
                                         if active {
                                             self.theme.foreground()
                                         } else {

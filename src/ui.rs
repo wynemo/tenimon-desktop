@@ -15,7 +15,7 @@ use gpui::{
     EntityInputHandler, FocusHandle, Focusable, KeyDownEvent, Modifiers, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point as UiPoint, ScrollDelta,
     ScrollWheelEvent, SharedString, TextRun, UTF16Selection, Window, WindowBounds, WindowOptions,
-    canvas, div, fill, point, prelude::*, px, size,
+    canvas, div, fill, point, prelude::*, px, rems, size,
 };
 use gpui_component::{
     Icon, IconName, IndexPath, Root, Selectable, Sizable,
@@ -88,7 +88,7 @@ impl Render for TabDragPreview {
                 div()
                     .max_w(px(TAB_TITLE_MAX_WIDTH))
                     .truncate()
-                    .text_size(px(16.))
+                    .text_size(rems(1.))
                     .child(self.title.clone()),
             );
         div().pt(px(4.)).child(preview)
@@ -497,6 +497,7 @@ pub(super) struct TerminalUi {
     share_host: Option<direct_share::host::Host>,
     font_select: gpui::Entity<SelectState<SearchableVec<String>>>,
     font_size: gpui::Entity<InputState>,
+    ui_font_size: gpui::Entity<InputState>,
     fallback_selects: Vec<gpui::Entity<SelectState<SearchableVec<String>>>>,
     ui_font_select: Option<gpui::Entity<SelectState<SearchableVec<String>>>>,
     cjk_select: Option<gpui::Entity<SelectState<SearchableVec<String>>>>,
@@ -581,6 +582,9 @@ impl TerminalUi {
         let font_select = cx.new(|cx| {
             SelectState::new(SearchableVec::new(names), selected, window, cx).searchable(true)
         });
+        let ui_font_size = cx.new(|cx| {
+            InputState::new(window, cx).default_value(app.font_settings.ui_size.to_string())
+        });
         let font_size = cx.new(|cx| {
             InputState::new(window, cx).default_value(app.font_settings.size.to_string())
         });
@@ -618,6 +622,7 @@ impl TerminalUi {
         let mut settings_subscriptions = Self::settings_input_subscriptions(
             &font_select,
             &font_size,
+            &ui_font_size,
             &shell_select,
             &shell_program,
             window,
@@ -821,6 +826,7 @@ impl TerminalUi {
             share_host: None,
             font_select,
             font_size,
+            ui_font_size,
             fallback_selects: Vec::new(),
             ui_font_select: None,
             cjk_select: None,
@@ -1236,6 +1242,7 @@ impl TerminalUi {
         apply_component_theme(self.app.theme, Some(window), cx);
         gpui_component::Theme::global_mut(cx).font_family =
             self.app.font_settings.ui_family.clone().into();
+        gpui_component::Theme::global_mut(cx).font_size = px(self.app.font_settings.ui_size);
         let names = available_font_families(cx, &self.app.font_settings.family);
         let selected = names
             .iter()
@@ -1246,8 +1253,12 @@ impl TerminalUi {
         });
         self._settings_subscriptions[0] =
             cx.subscribe_in(&self.font_select, window, Self::on_font_selected);
-        self.font_size
-            .update(cx, |input, cx| input.set_value("16", window, cx));
+        self.font_size.update(cx, |input, cx| {
+            input.set_value(self.app.font_settings.size.to_string(), window, cx)
+        });
+        self.ui_font_size.update(cx, |input, cx| {
+            input.set_value(self.app.font_settings.ui_size.to_string(), window, cx)
+        });
         self.refresh_font_chain(window, cx);
         self.apply_settings();
         cx.notify();
@@ -2456,6 +2467,7 @@ impl Render for AboutWindow {
             window.remove_window();
             return div().into_any_element();
         };
+        window.set_rem_size(px(terminal.read(cx).app.font_settings.ui_size));
         terminal.update(cx, |terminal, cx| terminal.about_panel(cx))
     }
 }
@@ -2653,7 +2665,7 @@ impl Render for TerminalUi {
                                 div()
                                     .max_w(px(TAB_TITLE_MAX_WIDTH))
                                     .truncate()
-                                    .text_size(px(16.))
+                                    .text_size(rems(1.))
                                     .text_color(if active {
                                         theme.foreground()
                                     } else {
@@ -2997,12 +3009,12 @@ impl Render for TerminalUi {
                 .flex()
                 .flex_col()
                 .gap(px(3.))
-                .child(div().truncate().text_size(px(16.)).child(name));
+                .child(div().truncate().text_size(rems(16. / 12.)).child(name));
             if let Some(directory) = directory {
                 details = details.child(
                     div()
                         .truncate()
-                        .text_size(px(14.))
+                        .text_size(rems(14. / 12.))
                         .opacity(0.7)
                         .child(directory),
                 );
@@ -3142,8 +3154,8 @@ impl Render for TerminalUi {
             .text_color(theme.foreground())
             .font_family(self.app.font_settings.ui_family.clone())
             .font_weight(gpui::FontWeight::NORMAL)
-            .text_size(px(13.))
-            .line_height(px(18.))
+            .text_size(rems(1.))
+            .line_height(rems(1.5))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
             // Override Root's Tab focus navigation only while the terminal is active.
@@ -3456,7 +3468,7 @@ impl Render for TerminalUi {
             let compact = window.viewport_size().width < px(660.);
             let label = |text: &'static str| {
                 div()
-                    .text_size(px(12.))
+                    .text_size(rems(1.))
                     .text_color(theme.tab_icon())
                     .child(text)
             };
@@ -3527,7 +3539,7 @@ impl Render for TerminalUi {
                             .gap(px(6.))
                             .child(label("Connection name"))
                             .child(Input::new(&self.share_name_input))
-                        .child(div().text_size(px(11.)).text_color(theme.tab_icon()).child(self.app.share_selected.as_ref().and_then(|id| self.app.share_recent.iter().find(|p| &p.id == id)).and_then(|p| p.peer_summary.clone()).unwrap_or_default())),
+                        .child(div().text_size(rems(11. / 12.)).text_color(theme.tab_icon()).child(self.app.share_selected.as_ref().and_then(|id| self.app.share_recent.iter().find(|p| &p.id == id)).and_then(|p| p.peer_summary.clone()).unwrap_or_default())),
                     )
                 })
                 .child(
@@ -3574,7 +3586,7 @@ impl Render for TerminalUi {
                             .border_1()
                             .border_color(theme.border())
                             .rounded(px(8.))
-                            .child(div().text_size(px(13.)).child("SOCKS5 proxy"))
+                            .child(div().text_size(rems(1.)).child("SOCKS5 proxy"))
                             .child(label(
                                 "Leave the proxy address empty for a direct connection.",
                             ))
@@ -3642,7 +3654,7 @@ impl Render for TerminalUi {
                             .gap(px(6.))
                             .when(self.app.share_recent.is_empty(), |list| {
                                 list.child(
-                        div().p(px(12.)).text_size(px(12.)).text_color(theme.tab_icon())
+                        div().p(px(12.)).text_size(rems(1.)).text_color(theme.tab_icon())
                             .child("Save a connection to keep its address and proxy together.")
                     )
                             })
@@ -3672,20 +3684,20 @@ impl Render for TerminalUi {
                                         .gap(px(4.))
                                         .child(
                                             div()
-                                                .text_size(px(13.))
+                                                .text_size(rems(1.))
                                                 .truncate()
                                                 .child(profile.name.clone()),
                                         )
                                         .child(
                                             div()
-                                                .text_size(px(11.))
+                                                .text_size(rems(11. / 12.))
                                                 .text_color(theme.tab_icon())
                                                 .truncate()
                                                 .child(if direct_share::pairing::viewer::is_paired(&profile.address) { "Paired Server".to_owned() } else { profile.address.clone() }),
                                         )
                                         .child(
                                             div()
-                                                .text_size(px(11.))
+                                                .text_size(rems(11. / 12.))
                                                 .text_color(theme.tab_icon())
                                                 .truncate()
                                                 .child(if direct_share::pairing::viewer::is_paired(&profile.address) {
@@ -3725,7 +3737,7 @@ impl Render for TerminalUi {
                         .flex()
                         .flex_col()
                         .gap(px(6.))
-                        .child(div().text_size(px(20.)).child(if hosting {
+                        .child(div().text_size(rems(20. / 12.)).child(if hosting {
                             "Start Tenimon Sharing"
                         } else {
                             "Connect to Tenimon"
@@ -3751,7 +3763,7 @@ impl Render for TerminalUi {
                             .rounded(px(6.))
                             .border_1()
                             .border_color(theme.palette(1))
-                            .text_size(px(12.))
+                            .text_size(rems(1.))
                             .text_color(theme.palette(1))
                             .child(error.clone()),
                     )
@@ -4124,11 +4136,11 @@ impl TerminalUi {
             div()
                 .flex_1()
                 .min_w(px(160.))
-                .child(div().text_size(px(12.)).line_height(px(18.)).child(title))
+                .child(div().text_size(rems(1.)).line_height(rems(1.5)).child(title))
                 .child(
                     div()
-                        .text_size(px(11.))
-                        .line_height(px(16.))
+                        .text_size(rems(11. / 12.))
+                        .line_height(rems(16. / 12.))
                         .text_color(theme.foreground())
                         .opacity(0.65)
                         .child(detail),
@@ -4204,6 +4216,7 @@ impl TerminalUi {
                         apply_component_theme(value, Some(window), cx);
                         gpui_component::Theme::global_mut(cx).font_family =
                             this.app.font_settings.ui_family.clone().into();
+                        gpui_component::Theme::global_mut(cx).font_size = px(this.app.font_settings.ui_size);
                         this.apply_settings();
                         cx.notify();
                     })),
@@ -4370,6 +4383,20 @@ impl TerminalUi {
                                 ),
                             )
                         }),
+                )
+                .child(divider())
+                .child(
+                    row()
+                        .child(description(
+                            "UI Font Size",
+                            "Interface text size in pixels, from 8 to 48.",
+                        ))
+                        .child(
+                            div()
+                                .w(px(148.))
+                                .flex_shrink_0()
+                                .child(NumberInput::new(&self.ui_font_size).small()),
+                        ),
                 )
                 .child(divider())
                 .child(
@@ -4551,7 +4578,7 @@ impl TerminalUi {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .text_size(px(12.))
+                    .text_size(rems(1.))
                     .when(self.settings_terminal == terminal, |row| {
                         row.bg(theme.tab_fill(true))
                     })
@@ -4571,8 +4598,8 @@ impl TerminalUi {
             .bg(theme.surface())
             .text_color(theme.foreground())
             .font_family(self.app.font_settings.ui_family.clone())
-            .text_size(px(12.))
-            .line_height(px(18.))
+            .text_size(rems(1.))
+            .line_height(rems(1.5))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if (event.keystroke.modifiers.platform && event.keystroke.key == "w")
                     || (cfg!(windows)
@@ -4635,7 +4662,7 @@ impl TerminalUi {
                             .gap(px(16.))
                             .child(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(rems(11. / 12.))
                                     .text_color(theme.foreground())
                                     .opacity(0.65)
                                     .child("Changes are saved automatically."),
@@ -4655,6 +4682,7 @@ impl TerminalUi {
     fn settings_input_subscriptions(
         font_select: &gpui::Entity<SelectState<SearchableVec<String>>>,
         font_size: &gpui::Entity<InputState>,
+        ui_font_size: &gpui::Entity<InputState>,
         shell_select: &gpui::Entity<SelectState<SearchableVec<ShellChoice>>>,
         shell_program: &gpui::Entity<InputState>,
         window: &mut Window,
@@ -4705,6 +4733,56 @@ impl TerminalUi {
                         input.set_value(size.to_string(), window, cx)
                     });
                     this.app.font_settings.size = size;
+                    this.apply_settings();
+                    cx.notify();
+                },
+            ),
+            cx.subscribe_in(ui_font_size, window, |this, input, event, window, cx| {
+                let text = input.read(cx).value();
+                let parsed = text.parse::<f32>().ok().filter(|v| v.is_finite());
+                if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                    let size = parsed.unwrap_or(this.app.font_settings.ui_size).clamp(8., 48.);
+                    input.update(cx, |input, cx| {
+                        input.set_value(size.to_string(), window, cx)
+                    });
+                    if this.app.font_settings.ui_size != size {
+                        this.app.font_settings.ui_size = size;
+                        gpui_component::Theme::global_mut(cx).font_size = px(size);
+                        this.apply_settings();
+                    }
+                } else if matches!(event, InputEvent::Change) {
+                    if let Some(size) = parsed.filter(|v| (8.0..=48.0).contains(v)) {
+                        if this.app.font_settings.ui_size != size {
+                            this.app.font_settings.ui_size = size;
+                            gpui_component::Theme::global_mut(cx).font_size = px(size);
+                            this.apply_settings();
+                        }
+                    }
+                }
+                cx.notify();
+            }),
+            cx.subscribe_in(
+                ui_font_size,
+                window,
+                |this, input, event: &NumberInputEvent, window, cx| {
+                    let NumberInputEvent::Step(action) = event;
+                    let delta = match action {
+                        StepAction::Increment => 1.,
+                        StepAction::Decrement => -1.,
+                    };
+                    let size = input
+                        .read(cx)
+                        .value()
+                        .parse::<f32>()
+                        .ok()
+                        .filter(|v| v.is_finite())
+                        .unwrap_or(this.app.font_settings.ui_size);
+                    let size = (size + delta).clamp(8., 48.);
+                    input.update(cx, |input, cx| {
+                        input.set_value(size.to_string(), window, cx)
+                    });
+                    this.app.font_settings.ui_size = size;
+                    gpui_component::Theme::global_mut(cx).font_size = px(size);
                     this.apply_settings();
                     cx.notify();
                 },
@@ -4762,6 +4840,12 @@ impl TerminalUi {
                 self.app.font_settings.size = size.clamp(8., 48.);
             }
         }
+        if let Ok(size) = self.ui_font_size.read(cx).value().parse::<f32>() {
+            if size.is_finite() {
+                self.app.font_settings.ui_size = size.clamp(8., 48.);
+            }
+        }
+        gpui_component::Theme::global_mut(cx).font_size = px(self.app.font_settings.ui_size);
         self.apply_settings();
         cx.notify();
     }
@@ -4770,6 +4854,7 @@ impl TerminalUi {
         let subscriptions = Self::settings_input_subscriptions(
             &self.font_select,
             &self.font_size,
+            &self.ui_font_size,
             &self.shell_select,
             &self.shell_program,
             window,
@@ -4902,8 +4987,8 @@ impl TerminalUi {
             .pb(px(24.))
             .font_family(self.app.font_settings.ui_family.clone())
             .text_color(theme.foreground())
-            .text_size(px(13.))
-            .line_height(px(18.))
+            .text_size(rems(1.))
+            .line_height(rems(1.5))
             .bg(if theme == ThemeMode::Dark {
                 rgb(0x29292E)
             } else {
@@ -4917,21 +5002,21 @@ impl TerminalUi {
             .child(
                 div()
                     .mt(px(16.))
-                    .text_size(px(24.))
-                    .line_height(px(28.))
+                    .text_size(rems(24. / 12.))
+                    .line_height(rems(28. / 12.))
                     .font_weight(gpui::FontWeight::BOLD)
                     .child("Tenimon"),
             )
             .child(
                 div()
                     .mt(px(8.))
-                    .text_size(px(12.))
+                    .text_size(rems(1.))
                     .opacity(0.8)
                     .child("A lightweight terminal for"),
             )
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(rems(1.))
                     .opacity(0.8)
                     .child("macOS, Windows and Linux."),
             )
@@ -4957,7 +5042,7 @@ impl TerminalUi {
         } else {
             panel = panel.child(
                 div()
-                    .text_size(px(11.))
+                    .text_size(rems(11. / 12.))
                     .opacity(0.5)
                     .child("Local development build"),
             );
@@ -4988,7 +5073,7 @@ impl TerminalUi {
         }
         let message = self.app.updater.state.message();
         if !message.is_empty() {
-            panel = panel.child(div().w_full().mt(px(12.)).text_size(px(12.)).child(message));
+            panel = panel.child(div().w_full().mt(px(12.)).text_size(rems(1.)).child(message));
         }
         if let Some(url) = self.app.updater.state.notes_url() {
             panel = panel.child(self.menu_button(
@@ -5151,7 +5236,7 @@ fn apply_component_theme(theme: ThemeMode, window: Option<&mut Window>, cx: &mut
     let theme = gpui_component::Theme::global_mut(cx);
     theme.ring = gpui::rgb(0x3B82F6).into();
     theme.font_family = settings::default_ui_font().into();
-    theme.font_size = px(13.);
+    theme.font_size = px(12.);
 }
 
 struct UiAssets;
@@ -5194,6 +5279,7 @@ pub(super) fn run(app: TerminalApp) -> Result<()> {
             apply_component_theme(app.theme, None, cx);
             gpui_component::Theme::global_mut(cx).font_family =
                 app.font_settings.ui_family.clone().into();
+            gpui_component::Theme::global_mut(cx).font_size = px(app.font_settings.ui_size);
             if let Err(error) = cx.text_system().add_fonts(vec![
                 Cow::Borrowed(include_bytes!("../assets/fonts/lilex/Lilex-Regular.ttf")),
                 Cow::Borrowed(include_bytes!(

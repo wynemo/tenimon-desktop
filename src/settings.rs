@@ -173,6 +173,7 @@ pub fn save_all(path: &Path, cursor: CursorSettings, theme: crate::theme::ThemeM
 #[serde(default, deny_unknown_fields)]
 pub struct FontSettings {
     pub ui_family: String,
+    pub ui_size: f32,
     pub family: String,
     pub size: f32,
     pub fallbacks: Vec<String>,
@@ -182,8 +183,9 @@ impl Default for FontSettings {
     fn default() -> Self {
         Self {
             ui_family: default_ui_font().into(),
+            ui_size: 12.0,
             family: "Lilex".into(),
-            size: 16.0,
+            size: 13.0,
             fallbacks: Vec::new(),
             cjk_family: None,
         }
@@ -222,6 +224,10 @@ impl FontSettings {
         anyhow::ensure!(
             self.size.is_finite() && (8.0..=48.0).contains(&self.size),
             "Font size must be between 8 and 48 pixels"
+        );
+        anyhow::ensure!(
+            self.ui_size.is_finite() && (8.0..=48.0).contains(&self.ui_size),
+            "UI font size must be between 8 and 48 pixels"
         );
         Ok(())
     }
