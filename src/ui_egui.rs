@@ -1393,9 +1393,9 @@ impl eframe::App for TerminalApp {
                                         ui.weak("Save a connection to keep its address and proxy together.");
                                     }
                                     for (index, profile) in self.share_recent.iter().enumerate() {
-                                        let route = if profile.proxy.address.is_empty() { "Direct connection".to_owned() }
+                                        let route = if direct_share::pairing::viewer::is_paired(&profile.address) { "Encrypted Tailcat".to_owned() } else if profile.proxy.address.is_empty() { "Direct connection".to_owned() }
                                             else { format!("SOCKS5 · {}", profile.proxy.address) };
-                                        let text = format!("{}\n{}\n{}", profile.name, profile.address, route);
+                                        let text = format!("{}\n{}\n{}", profile.name, if direct_share::pairing::viewer::is_paired(&profile.address) { "Paired Server" } else { &profile.address }, route);
                                         if ui.add_sized([190.0, 70.0], egui::Button::new(text)
                                             .selected(self.share_selected.as_ref() == Some(&profile.id))).clicked() {
                                             select_share = Some(index);
@@ -1411,17 +1411,23 @@ impl eframe::App for TerminalApp {
                             ui.label("Connection name");
                             ui.add(egui::TextEdit::singleline(&mut self.share_name)
                                 .hint_text("e.g. Office desktop").desired_width(f32::INFINITY));
+                            if let Some(summary) = self.share_selected.as_ref().and_then(|id| self.share_recent.iter().find(|p| &p.id == id)).and_then(|p| p.peer_summary.as_ref()) { ui.weak(summary); }
                         }
                         ui.label(if hosting { "Listen address" } else { "Server address" });
-                        let input = ui.add(egui::TextEdit::singleline(address)
-                            .hint_text(if hosting { "0.0.0.0:9443" } else { "192.168.1.20:9443" })
-                            .desired_width(f32::INFINITY));
-                        if share_started { input.request_focus(); }
-                        enter = input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
+                        let paired = direct_share::pairing::viewer::is_paired(address);
+                        if paired {
+                            ui.weak("Paired Server · connection details stored securely");
+                        } else {
+                            let input = ui.add(egui::TextEdit::singleline(address)
+                                .hint_text(if hosting { "0.0.0.0:9443" } else { "HOST:PORT or Tenimon invitation link" })
+                                .desired_width(f32::INFINITY));
+                            if share_started { input.request_focus(); }
+                            enter = input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
+                        }
                         if !hosting {
                             ui.checkbox(&mut self.share_virtual_display, "Mac virtual display");
                             ui.add_space(4.0);
-                            egui::Frame::group(ui.style()).inner_margin(14.0).show(ui, |ui| {
+                            if !paired { egui::Frame::group(ui.style()).inner_margin(14.0).show(ui, |ui| {
                                 ui.strong("SOCKS5 proxy");
                                 ui.weak("Leave the proxy address empty for a direct connection.");
                                 ui.add(egui::TextEdit::singleline(&mut self.share_proxy.address)
@@ -1433,7 +1439,7 @@ impl eframe::App for TerminalApp {
                                 ui.add(egui::TextEdit::singleline(&mut self.share_proxy.password)
                                     .password(true).hint_text("Optional").desired_width(f32::INFINITY));
                                 ui.weak("Password is kept for this app session only.");
-                            });
+                            }); }
                         }
                     });
                 });
@@ -1514,13 +1520,16 @@ impl eframe::App for TerminalApp {
                     match host.pairing.status() {
                         direct_share::pairing::Status::Disabled => { ui.label("tenimon-tailcat is disabled in Settings → Terminal. Connect directly using the sharing address."); }
                         direct_share::pairing::Status::Starting => { ui.label("Preparing encrypted connection…"); }
-                        direct_share::pairing::Status::Failed => { ui.label("Code unavailable. Check your network and install tenimon-tailcat beside Tenimon."); }
+                        direct_share::pairing::Status::Failed => { ui.label(host.pairing.error().unwrap_or("Code unavailable. Check your network and install tenimon-tailcat beside Tenimon.")); }
+                        direct_share::pairing::Status::Used => { ui.label("已使用 · Generate a new code to add another device."); }
+                        direct_share::pairing::Status::Expired => { ui.label("已过期 · Generate a new code to add a device."); }
                         direct_share::pairing::Status::Ready(code) => {
                             egui::Frame::new().fill(egui::Color32::WHITE).inner_margin(8.0).corner_radius(8.0).show(ui, |ui| {
                                 ui.image((code.texture(ctx), egui::Vec2::splat(code.display_size())));
                             });
                             ui.add_space(4.0);
-                            ui.label("Scan with Tenimon to connect.");
+                            ui.label("Scan with Tenimon, or paste the link in Server address.");
+                            ui.label(format!("30 分钟内有效 · {:02}:{:02} remaining", host.pairing.remaining()/60, host.pairing.remaining()%60));
                             if ui.button(if host.pairing.copied() { "Copied" } else { "Copy connection link" }).clicked() {
                                 ctx.copy_text(code.url.clone());
                                 host.pairing.mark_copied();
@@ -1529,10 +1538,44 @@ impl eframe::App for TerminalApp {
                         }
                     }
                     });
+                    match host.pairing.devices() {
+                        Ok(devices) => {
+                            if !devices.is_empty() { ui.separator(); ui.label("DEVICES ALLOWED TO VIEW ME"); }
+                            for device in devices {
+                                ui.push_id(device.id.clone(), |ui| {
+                                    ui.group(|ui| {
+                                        ui.label(format!("{} · {}", device.name, if device.connected { "Connected" } else { "Offline" }));
+                                        ui.small(format!("{} · Tenimon {}", device.os, device.version));
+                                        ui.small(format!("Joined {}", direct_share::pairing::timestamp(device.joined)));
+                                        ui.small(format!("Last connected {}", direct_share::pairing::timestamp(device.last_seen)));
+                                        let draft_id = ui.make_persistent_id("device-note");
+                                        let mut note = ctx.data_mut(|data| data.get_temp::<String>(draft_id)).unwrap_or(device.note.clone());
+                                        ui.text_edit_singleline(&mut note);
+                                        ctx.data_mut(|data| data.insert_temp(draft_id, note.clone()));
+                                        let mut action = None;
+                                        if ui.button("Save note").clicked() { action = Some(direct_share::pairing::DeviceAction::Note(note)); }
+                                        let mut view = device.view;
+                                        let mut control = device.control;
+                                        if ui.checkbox(&mut view, "Allow viewing").changed() { action = Some(direct_share::pairing::DeviceAction::View(view)); }
+                                        if ui.checkbox(&mut control, "Allow control and clipboard").changed() { action = Some(direct_share::pairing::DeviceAction::Control(control)); }
+                                        ui.horizontal(|ui| {
+                                            if ui.add_enabled(device.connected, egui::Button::new("Disconnect")).clicked() { action = Some(direct_share::pairing::DeviceAction::Disconnect); }
+                                            if ui.button("Remove").clicked() { action = Some(direct_share::pairing::DeviceAction::Remove); }
+                                        });
+                                        if let Some(action) = action {
+                                            if let Err(error) = host.pairing.manage(&device.id, action) { self.error = Some(format!("Cannot update device: {error:#}")); }
+                                        }
+                                    });
+                                });
+                            }
+                        }
+                        Err(error) => { ui.colored_label(self.theme.palette(1), format!("Cannot load devices: {error:#}")); }
+                    }
+                    if let Some(error) = &self.error { ui.colored_label(self.theme.palette(1), error); }
                     ui.add_space(8.0);
                     ui.separator();
                     ui.horizontal(|ui| {
-                        if ui.add_enabled(self.sharing_settings.use_tailcat, egui::Button::new("New code")).clicked() { host.pairing = direct_share::pairing::Pairing::start(host.address.port(), self.sharing_settings.use_tailcat); }
+                        if ui.add_enabled(self.sharing_settings.use_tailcat, egui::Button::new("New code")).clicked() { host.pairing.regenerate(); }
                         stop = ui.button("Stop sharing").clicked();
                         if ui.button("Done").clicked() { host.pairing_visible = false; }
                     });

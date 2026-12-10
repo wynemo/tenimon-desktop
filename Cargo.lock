@@ -8645,9 +8645,11 @@ dependencies = [
  "portable-pty",
  "raw-window-handle",
  "rcgen",
+ "ring",
  "russh",
  "russh-sftp",
  "rustls",
+ "security-framework",
  "self-replace",
  "self_update",
  "semver",
@@ -8674,6 +8676,7 @@ dependencies = [
  "windows 0.62.2",
  "windows-sys 0.61.2",
  "x11rb",
+ "x509-parser",
  "zeroize",
 ]
 

@@ -161,6 +161,8 @@ pub struct ConnectionProfile {
     pub id: String,
     pub name: String,
     pub address: String,
+    #[serde(skip)]
+    pub peer_summary: Option<String>,
     #[serde(default)]
     pub virtual_display: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -191,6 +193,7 @@ fn load_profiles(path: &Path) -> Result<Vec<ConnectionProfile>> {
                     SavedConnection::Address(address) => ConnectionProfile {
                         id: format!("legacy:{address}"),
                         name: address.clone(),
+                        peer_summary: None,
                         address,
                         virtual_display: false,
                         desktop_resolution: None,
@@ -205,7 +208,12 @@ fn load_profiles(path: &Path) -> Result<Vec<ConnectionProfile>> {
 }
 
 pub fn save_connection(profile: &ConnectionProfile) -> Result<()> {
-    parse_endpoint(&profile.address)?;
+    if pairing::viewer::is_link(&profile.address) { anyhow::bail!("Connect with the invitation first; it cannot be saved as a destination"); }
+    if pairing::viewer::is_paired(&profile.address) {
+        pairing::viewer::rename(profile)?;
+    } else {
+        parse_endpoint(&profile.address)?;
+    }
     profile.proxy.validate_settings(false)?;
     update_profiles(&data_dir()?, |profiles| {
         if let Some(saved) = profiles.iter_mut().find(|saved| saved.id == profile.id) {
@@ -221,6 +229,7 @@ pub fn save_connection(profile: &ConnectionProfile) -> Result<()> {
 }
 
 pub fn forget_connection(id: &str) -> Result<()> {
+    if pairing::viewer::is_paired(id) { pairing::viewer::forget(id)?; }
     update_profiles(&data_dir()?, |profiles| {
         profiles.retain(|saved| saved.id != id)
     })
@@ -242,6 +251,7 @@ fn remember_address(directory: &Path, address: &str, proxy: &ProxyOptions, virtu
                 0,
                 ConnectionProfile {
                     id: uuid::Uuid::new_v4().to_string(),
+                    peer_summary: None,
                     name: address.to_owned(),
                     address: address.to_owned(),
                     virtual_display,
@@ -348,6 +358,7 @@ impl ServerCertVerifier for ServerIdentity {
 
 pub struct Client {
     pub address: String,
+    pub title: String,
     pub proxy: ProxyOptions,
     pub virtual_display: bool,
     input: mpsc::Sender<Zeroizing<Vec<u8>>>,
@@ -366,7 +377,11 @@ type Output = mpsc::Receiver<Vec<u8>>;
 
 impl Client {
     pub fn start(address: String, proxy: ProxyOptions, size: PtySize, virtual_display: bool) -> Result<(Self, Output)> {
-        parse_endpoint(&address).context("Enter a host and port, for example 192.168.1.20:9443")?;
+        let target = pairing::viewer::prepare(&address)?;
+        if target.is_none() { parse_endpoint(&address).context("Enter a host and port, for example 192.168.1.20:9443")?; }
+        else { ensure!(proxy.address.trim().is_empty(), "Tailcat connections do not use a SOCKS5 proxy"); }
+        let title = target.as_ref().map(|t| t.label.clone()).unwrap_or_else(|| address.clone());
+        let address = target.as_ref().map(|t| format!("paired:{}", t.local_id)).unwrap_or(address);
         proxy.validate()?;
         let worker_address = address.clone();
         let worker_proxy = proxy.clone();
@@ -402,7 +417,7 @@ impl Client {
                         Ok(StopReason::InputQueueFull) => Err(anyhow::anyhow!(INPUT_QUEUE_FULL)),
                         _ => return,
                     },
-                    result = connect(&address, &worker_proxy, rx, sizes, desktop_sizes, &output, virtual_display, clipboard_report) => result,
+                    result = connect(&address, &worker_proxy, rx, sizes, desktop_sizes, &output, virtual_display, clipboard_report, target) => result,
                 };
                 let message = match result {
                     Ok(()) => "Tenimon sharing ended".to_owned(),
@@ -419,6 +434,7 @@ impl Client {
         Ok((
             Self {
                 address,
+                title,
                 proxy,
                 virtual_display,
                 input,
@@ -459,6 +475,7 @@ impl Client {
                 if !found {
                     profiles.insert(0, ConnectionProfile {
                         id: uuid::Uuid::new_v4().to_string(),
+                        peer_summary: None,
                         name: self.address.clone(),
                         address: self.address.clone(),
                         virtual_display: true,
@@ -532,6 +549,7 @@ async fn connect(
     output: &mpsc::Sender<Vec<u8>>,
     virtual_display: bool,
     status: clipboard::Status,
+    target: Option<pairing::viewer::Target>,
 ) -> Result<()> {
     let directory = data_dir()?;
     let provider = rustls::crypto::ring::default_provider();
@@ -544,13 +562,25 @@ async fn connect(
         .with_custom_certificate_verifier(Arc::new(verifier))
         .with_no_client_auth();
     config.alpn_protocols = vec![ALPN.to_vec()];
+    let paired = target.is_some();
+    let (target, tunnel) = if let Some(target) = target {
+        let (target, tunnel) = tokio::task::spawn_blocking(move || {
+            // Each attempt constructs a fresh Tailcat client and registration.
+            let mut result = pairing::viewer::tunnel(&target);
+            if result.is_err() { result = pairing::viewer::tunnel(&target); }
+            result.map(|tunnel| (target, tunnel))
+        }).await??;
+        config = pairing::viewer::config(&target)?;
+        (Some(target), Some(tunnel))
+    } else { (None, None) };
+    let endpoint = tunnel.as_ref().map(|t| t.address.as_str()).unwrap_or(address);
     let clipboard_config = config.clone();
     // One deadline covers proxy DNS, TCP, SOCKS negotiation and TLS.
     let mut tls = timeout(IO_TIMEOUT, async {
-        let socket = proxy.open(address).await?;
+        let socket = proxy.open(endpoint).await?;
         socket.set_nodelay(true)?;
         tokio_rustls::TlsConnector::from(Arc::new(config))
-            .connect(parse_endpoint(address)?, socket)
+            .connect(parse_endpoint(endpoint)?, socket)
             .await
             .context("TLS handshake failed")
     })
@@ -559,11 +589,13 @@ async fn connect(
     let connection = tls.get_ref().1;
     let certificate = connection.peer_certificates().and_then(|certs| certs.first()).map(|cert| cert.as_ref().to_vec()).context("Missing host certificate")?;
     ensure!(
-        connection.alpn_protocol() == Some(ALPN),
+        connection.alpn_protocol() == Some(if paired { pairing::viewer::screen_alpn() } else { ALPN }),
         "Tenimon protocol mismatch; update both the viewer and sharing process"
     );
+    if target.is_none() {
     if let Err(error) = remember_address(&directory, address, proxy, virtual_display) {
         tracing::warn!(%error, "Cannot save Tenimon connection history");
+    }
     }
 
     let (remote_mac, clipboard) = {
@@ -576,11 +608,15 @@ async fn connect(
         if virtual_display {
             frame.extend_from_slice(&desktop_frame(size, *desktop_sizes.borrow()));
         }
-        timeout(IO_TIMEOUT, tls.write_all(&frame)).await??;
+        if let Some(target) = &target {
+            timeout(Duration::from_secs(30), pairing::viewer::authenticate(&mut tls, target, &frame)).await??;
+        } else {
+            timeout(IO_TIMEOUT, tls.write_all(&frame)).await??;
+        }
         let mut header = [0; 34];
         timeout(IO_TIMEOUT, tls.read_exact(&mut header)).await??;
         let clipboard = if header[1] == 1 {
-            match clipboard::client(address, proxy, clipboard_config, header[2..].try_into()?, certificate, status.clone()).await {
+            match clipboard::client(endpoint, proxy, clipboard_config, header[2..].try_into()?, certificate, status.clone(), paired).await {
                 Ok(running) => Some(running),
                 Err(error) => {
                     let _ = status.try_send(format!("Clipboard unavailable: {error:#}"));

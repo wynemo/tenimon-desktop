@@ -1,11 +1,11 @@
 use super::*;
+use crate::direct_share::pairing::{DeviceAction, Status};
 use gpui_component::Disableable;
-use crate::direct_share::pairing::{Pairing, Status};
 
 impl TerminalUi {
     pub(super) fn pairing_panel(
         &mut self,
-        window: &Window,
+        window: &mut Window,
         cx: &mut ViewContext<Self>,
     ) -> Option<gpui::AnyElement> {
         let host = self.share_host.as_ref()?;
@@ -87,14 +87,17 @@ impl TerminalUi {
         match host.pairing.status() {
             Status::Disabled => body = body.child("tenimon-tailcat is disabled in Settings → Terminal. Connect directly using the sharing address."),
             Status::Starting => body = body.child("Preparing encrypted connection…"),
-            Status::Failed => body = body.child("Connection code unavailable. Check your network and that tenimon-tailcat is installed beside Tenimon."),
+            Status::Failed => body = body.child(host.pairing.error().unwrap_or("Connection code unavailable. Check your network and that tenimon-tailcat is installed beside Tenimon.").to_owned()),
+            Status::Used => body = body.child("已使用 · Generate a new code to add another device."),
+            Status::Expired => body = body.child("已过期 · Generate a new code to add a device."),
             Status::Ready(invitation) => {
                 let link = invitation.url.clone();
                 let qr_size = px(invitation.display_size());
                 body = body
                     .child(div().p(px(8.)).bg(gpui::rgb(0xffffff)).rounded(px(8.)).flex_shrink_0()
                         .child(gpui::img(invitation.render.clone()).w(qr_size).h(qr_size)))
-                    .child(div().text_color(theme.tab_icon()).child("Scan with Tenimon to connect."))
+                    .child(div().text_color(theme.tab_icon()).child("Scan with Tenimon, or paste the link in Server address."))
+                    .child(format!("30 分钟内有效 · {:02}:{:02} remaining", host.pairing.remaining()/60, host.pairing.remaining()%60))
                     .child(Button::new("copy-sharing-link").w_full().primary()
                         .label(if host.pairing.copied() { "Copied" } else { "Copy connection link" })
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -105,6 +108,180 @@ impl TerminalUi {
                     .child(div().text_size(px(11.)).text_color(theme.tab_icon())
                         .child("Keep this code private."));
             }
+        }
+        match host.pairing.devices() {
+            Ok(devices) => {
+                self.pairing_notes
+                    .retain(|id, _| devices.iter().any(|d| &d.id == id));
+                if !devices.is_empty() {
+                    body = body.child(
+                        div()
+                            .w_full()
+                            .mt(px(12.))
+                            .child("DEVICES ALLOWED TO VIEW ME"),
+                    );
+                }
+                for (index, device) in devices.into_iter().enumerate() {
+                    let note = self
+                        .pairing_notes
+                        .entry(device.id.clone())
+                        .or_insert_with(|| {
+                            cx.new(|cx| {
+                                InputState::new(window, cx)
+                                    .default_value(device.note.clone())
+                                    .placeholder("Local note")
+                            })
+                        })
+                        .clone();
+                    let id = device.id.clone();
+                    let note_id = id.clone();
+                    let disconnect_id = id.clone();
+                    let view_id = id.clone();
+                    let control_id = id.clone();
+                    let row = div()
+                        .w_full()
+                        .p(px(8.))
+                        .border_1()
+                        .border_color(theme.border())
+                        .rounded(px(6.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .child(format!(
+                            "{} · {}",
+                            device.name,
+                            if device.connected {
+                                "Connected"
+                            } else {
+                                "Offline"
+                            }
+                        ))
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .child(format!("{} · Tenimon {}", device.os, device.version)),
+                        )
+                        .child(div().text_size(px(11.)).child(format!(
+                            "Joined {} · Last connected {}",
+                            direct_share::pairing::timestamp(device.joined),
+                            direct_share::pairing::timestamp(device.last_seen)
+                        )))
+                        .child(Input::new(&note))
+                        .child(
+                            Button::new(("save-device-note", index))
+                                .label("Save note")
+                                .small()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let text = note.read(cx).value().to_string();
+                                    if let Some(host) = &this.share_host {
+                                        if let Err(error) =
+                                            host.pairing.manage(&note_id, DeviceAction::Note(text))
+                                        {
+                                            this.app.error =
+                                                Some(format!("Cannot update device: {error:#}"));
+                                        }
+                                    }
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child("Allow viewing")
+                                .child(
+                                    Switch::new(("device-view", index))
+                                        .checked(device.view)
+                                        .small()
+                                        .on_click(cx.listener(move |this, value: &bool, _, cx| {
+                                            if let Some(host) = &this.share_host {
+                                                if let Err(error) = host
+                                                    .pairing
+                                                    .manage(&view_id, DeviceAction::View(*value))
+                                                {
+                                                    this.app.error = Some(format!(
+                                                        "Cannot update permission: {error:#}"
+                                                    ));
+                                                }
+                                            }
+                                            cx.notify();
+                                        })),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child("Allow control and clipboard")
+                                .child(
+                                    Switch::new(("device-control", index))
+                                        .checked(device.control)
+                                        .small()
+                                        .on_click(cx.listener(move |this, value: &bool, _, cx| {
+                                            if let Some(host) = &this.share_host {
+                                                if let Err(error) = host.pairing.manage(
+                                                    &control_id,
+                                                    DeviceAction::Control(*value),
+                                                ) {
+                                                    this.app.error = Some(format!(
+                                                        "Cannot update permission: {error:#}"
+                                                    ));
+                                                }
+                                            }
+                                            cx.notify();
+                                        })),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(8.))
+                                .child(
+                                    Button::new(("disconnect-device", index))
+                                        .label("Disconnect")
+                                        .small()
+                                        .disabled(!device.connected)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            if let Some(host) = &this.share_host {
+                                                if let Err(error) = host.pairing.manage(
+                                                    &disconnect_id,
+                                                    DeviceAction::Disconnect,
+                                                ) {
+                                                    this.app.error = Some(format!(
+                                                        "Cannot disconnect device: {error:#}"
+                                                    ));
+                                                }
+                                            }
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(
+                                    Button::new(("remove-device", index))
+                                        .label("Remove")
+                                        .small()
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            if let Some(host) = &this.share_host {
+                                                if let Err(error) =
+                                                    host.pairing.manage(&id, DeviceAction::Remove)
+                                                {
+                                                    this.app.error = Some(format!(
+                                                        "Cannot remove device: {error:#}"
+                                                    ));
+                                                }
+                                            }
+                                            cx.notify();
+                                        })),
+                                ),
+                        );
+                    body = body.child(row);
+                }
+            }
+            Err(error) => body = body.child(format!("Cannot load devices: {error:#}")),
+        }
+        if let Some(error) = &self.app.error {
+            body = body.child(error.clone());
         }
         let footer = div()
             .h(px(48.))
@@ -123,7 +300,7 @@ impl TerminalUi {
                     .small()
                     .on_click(cx.listener(|this, _, _, cx| {
                         if let Some(host) = &mut this.share_host {
-                            host.pairing = Pairing::start(host.address.port(), this.app.sharing_settings.use_tailcat);
+                            host.pairing.regenerate();
                         }
                         cx.notify();
                     })),

@@ -122,7 +122,7 @@ impl Host {
                 let process = privilege::launch(args, data_dir()?)?;
                 return Ok(Self {
                     address,
-                    pairing: super::pairing::Pairing::start(address.port(), use_tailcat),
+                    pairing: super::pairing::Pairing::start(address, use_tailcat),
                     pairing_visible: use_tailcat,
                     stop: None,
                     worker: None,
@@ -154,7 +154,7 @@ impl Host {
             })?;
         Ok(Self {
             address,
-            pairing: super::pairing::Pairing::start(address.port(), use_tailcat),
+            pairing: super::pairing::Pairing::start(address, use_tailcat),
             pairing_visible: use_tailcat,
             stop: Some(stop),
             worker: Some(worker),

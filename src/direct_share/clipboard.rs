@@ -127,9 +127,11 @@ pub(super) async fn client(
     token: [u8; 32],
     certificate: Vec<u8>,
     status: Status,
+    paired: bool,
 ) -> Result<Running> {
     let mut config = config;
-    config.alpn_protocols = vec![ALPN.to_vec()];
+    let alpn = if paired { super::pairing::viewer::clipboard_alpn() } else { ALPN };
+    config.alpn_protocols = vec![alpn.to_vec()];
     let stream = timeout(IO_TIMEOUT, async {
         let socket = proxy.open(address).await?;
         socket.set_nodelay(true)?;
@@ -137,7 +139,7 @@ pub(super) async fn client(
             .connect(parse_endpoint(address)?, socket)
             .await?;
         ensure!(
-            stream.get_ref().1.alpn_protocol() == Some(ALPN),
+            stream.get_ref().1.alpn_protocol() == Some(alpn),
             "Incompatible clipboard protocol"
         );
         ensure!(

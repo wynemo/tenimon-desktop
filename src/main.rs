@@ -343,9 +343,10 @@ impl TerminalSession {
         config.default_cursor_style.blinking = true;
         let term = Term::new(config, &size, Listener(tx));
         let (paste_sender, paste_result) = mpsc::channel();
-        let default_title = args
-            .share_connect
-            .clone()
+        let default_title = match &transport {
+            TerminalTransport::Direct(client) => Some(client.title.clone()),
+            _ => None,
+        }
             .or_else(|| args.ssh.clone())
             .or_else(|| args.mosh.clone())
             .or(shell_title)
@@ -1334,6 +1335,22 @@ impl TerminalApp {
         let mut load_error = None;
         match direct_share::connection_profiles() {
             Ok(mut profiles) => {
+                match direct_share::pairing::viewer::profiles() {
+                    Ok(mut paired) => {
+                        for server in &mut paired {
+                            if let Some(saved) = profiles.iter().find(|p| p.address == server.address) {
+                                server.virtual_display = saved.virtual_display;
+                                server.desktop_resolution = saved.desktop_resolution;
+                            }
+                        }
+                        profiles.retain(|p| !direct_share::pairing::viewer::is_paired(&p.address));
+                        profiles.extend(paired);
+                    }
+                    Err(error) => {
+                        profiles.retain(|p| !direct_share::pairing::viewer::is_paired(&p.address));
+                        load_error = Some(format!("Cannot load paired Servers: {error:#}"));
+                    }
+                }
                 for profile in &mut profiles {
                     if let Some(previous) = self.share_recent.iter().find(|p| p.id == profile.id) {
                         profile.proxy.password = previous.proxy.password.clone();
@@ -1395,6 +1412,7 @@ impl TerminalApp {
                 self.share_name.trim().to_owned()
             },
             address,
+            peer_summary: self.share_selected.as_ref().and_then(|id| self.share_recent.iter().find(|p| &p.id == id)).and_then(|p| p.peer_summary.clone()),
             virtual_display: self.share_virtual_display,
             desktop_resolution: None,
             proxy: direct_share::ProxyOptions {
@@ -1463,7 +1481,7 @@ impl TerminalApp {
             Ok(mut session) => {
                 session.parser.advance(
                     &mut session.term,
-                    format!("Connecting to {}…\r\n", client.address).as_bytes(),
+                    format!("Connecting to {}…\r\n", client.title).as_bytes(),
                 );
                 *self.tabs[self.active].focused_mut() = session;
                 self.error = None;
@@ -1480,7 +1498,7 @@ impl TerminalApp {
             self.error = Some(format!("{error:#}"));
             return;
         }
-        if !self.save_share_connection() {
+        if !self.share_address.as_deref().is_some_and(direct_share::pairing::viewer::is_link) && !self.save_share_connection() {
             return;
         }
         let Some(address) = self.share_address.clone() else {

@@ -473,6 +473,7 @@ pub(super) struct TerminalUi {
     virtual_screen: gpui::Entity<virtual_screen::VirtualScreenPanel>,
     terminal_canvas: gpui::Entity<TerminalCanvas>,
     pairing_position: Option<UiPoint<Pixels>>,
+    pairing_notes: std::collections::HashMap<String, gpui::Entity<InputState>>,
     pairing_drag_offset: Option<UiPoint<Pixels>>,
     share_host_dialog: bool,
     share_host: Option<direct_share::host::Host>,
@@ -675,7 +676,7 @@ impl TerminalUi {
                 cx.notify();
             },
         ));
-        let share_input = cx.new(|cx| InputState::new(window, cx).placeholder("192.168.1.20:9443"));
+        let share_input = cx.new(|cx| InputState::new(window, cx).placeholder("HOST:PORT or Tenimon invitation link"));
         settings_subscriptions.push(cx.subscribe_in(
             &share_input,
             window,
@@ -795,6 +796,7 @@ impl TerminalUi {
             virtual_screen,
             terminal_canvas,
             pairing_position: None,
+            pairing_notes: Default::default(),
             pairing_drag_offset: None,
             share_host_dialog: false,
             share_host: None,
@@ -3494,7 +3496,8 @@ impl Render for TerminalUi {
                             .flex_col()
                             .gap(px(6.))
                             .child(label("Connection name"))
-                            .child(Input::new(&self.share_name_input)),
+                            .child(Input::new(&self.share_name_input))
+                        .child(div().text_size(px(11.)).text_color(theme.tab_icon()).child(self.app.share_selected.as_ref().and_then(|id| self.app.share_recent.iter().find(|p| &p.id == id)).and_then(|p| p.peer_summary.clone()).unwrap_or_default())),
                     )
                 })
                 .child(
@@ -3507,7 +3510,9 @@ impl Render for TerminalUi {
                         } else {
                             "Server address"
                         }))
-                        .child(Input::new(&self.share_input)),
+                        .child(if !hosting && self.app.share_address.as_deref().is_some_and(direct_share::pairing::viewer::is_paired) {
+                            label("Paired Server · connection details stored securely").into_any_element()
+                        } else { Input::new(&self.share_input).into_any_element() }),
                 )
                 .when(!hosting, |form| {
                     form.child(
@@ -3528,7 +3533,7 @@ impl Render for TerminalUi {
                             ),
                     )
                 })
-                .when(!hosting, |form| {
+                .when(!hosting && !self.app.share_address.as_deref().is_some_and(direct_share::pairing::viewer::is_paired), |form| {
                     form.child(
                         div()
                             .flex()
@@ -3646,14 +3651,16 @@ impl Render for TerminalUi {
                                                 .text_size(px(11.))
                                                 .text_color(theme.tab_icon())
                                                 .truncate()
-                                                .child(profile.address.clone()),
+                                                .child(if direct_share::pairing::viewer::is_paired(&profile.address) { "Paired Server".to_owned() } else { profile.address.clone() }),
                                         )
                                         .child(
                                             div()
                                                 .text_size(px(11.))
                                                 .text_color(theme.tab_icon())
                                                 .truncate()
-                                                .child(if profile.proxy.address.is_empty() {
+                                                .child(if direct_share::pairing::viewer::is_paired(&profile.address) {
+                                                    "Encrypted Tailcat".to_owned()
+                                                } else if profile.proxy.address.is_empty() {
                                                     "Direct connection".to_owned()
                                                 } else {
                                                     format!("SOCKS5 · {}", profile.proxy.address)
