@@ -210,6 +210,7 @@ gpui::actions!(
         ConnectShare,
         StartSharing,
         ShowSharing,
+        ShowPairedDevices,
         StopSharing,
         OpenLog,
         Quit
@@ -249,14 +250,20 @@ fn install_native_menus(cx: &mut App) {
             ],
         },
         NativeMenu {
-            name: "Tools".into(),
+            name: "Sharing".into(),
             items: vec![
                 Item::action("Connect to Tenimon…", ConnectShare),
+                Item::separator(),
                 Item::action("Start Tenimon Sharing…", StartSharing),
-                Item::action("Shared Devices & QR Code…", ShowSharing),
+                Item::action("Sharing QR Code…", ShowSharing),
                 Item::action("Stop Tenimon Sharing", StopSharing),
-                Item::action("Open Log File", OpenLog),
+                Item::separator(),
+                Item::action("Paired Devices…", ShowPairedDevices),
             ],
+        },
+        NativeMenu {
+            name: "Tools".into(),
+            items: vec![Item::action("Open Log File", OpenLog)],
         },
     ]);
 }
@@ -308,6 +315,9 @@ impl TerminalUi {
                 if let Some(host) = &mut this.share_host { host.pairing_visible = true; }
             });
         }
+        handle!(ShowPairedDevices, |this: &mut Self, _, _| {
+            this.paired_devices_open = true;
+        });
         handle!(StopSharing, |this: &mut Self, _, _| {
             this.share_host = None;
         });
@@ -479,9 +489,10 @@ pub(super) struct TerminalUi {
     share_proxy_password: gpui::Entity<InputState>,
     virtual_screen: gpui::Entity<virtual_screen::VirtualScreenPanel>,
     terminal_canvas: gpui::Entity<TerminalCanvas>,
-    pairing_position: Option<UiPoint<Pixels>>,
+    pairing_window: Option<gpui::WindowHandle<Root>>,
+    paired_devices_window: Option<gpui::WindowHandle<Root>>,
+    paired_devices_open: bool,
     pairing_notes: std::collections::HashMap<String, gpui::Entity<InputState>>,
-    pairing_drag_offset: Option<UiPoint<Pixels>>,
     share_host_dialog: bool,
     share_host: Option<direct_share::host::Host>,
     font_select: gpui::Entity<SelectState<SearchableVec<String>>>,
@@ -802,9 +813,10 @@ impl TerminalUi {
             share_proxy_password,
             virtual_screen,
             terminal_canvas,
-            pairing_position: None,
+            pairing_window: None,
+            paired_devices_window: None,
+            paired_devices_open: false,
             pairing_notes: Default::default(),
-            pairing_drag_offset: None,
             share_host_dialog: false,
             share_host: None,
             font_select,
@@ -2460,6 +2472,16 @@ impl Render for TerminalUi {
             let terminal = cx.entity();
             cx.defer(move |cx| Self::open_about_window(terminal, cx));
         }
+        if self.share_host.as_ref().is_some_and(|host| host.pairing_visible) {
+            self.share_host.as_mut().unwrap().pairing_visible = false;
+            let terminal = cx.entity();
+            cx.defer(move |cx| Self::open_pairing_window(terminal, false, cx));
+        }
+        if self.paired_devices_open {
+            self.paired_devices_open = false;
+            let terminal = cx.entity();
+            cx.defer(move |cx| Self::open_pairing_window(terminal, true, cx));
+        }
         if self.app.tabs.is_empty() {
             #[cfg(windows)]
             self.shutdown(cx);
@@ -3207,9 +3229,11 @@ impl Render for TerminalUi {
                 ));
                 {
                     if self.share_host.is_some() {
-                        items = items.child(self.menu_button("show-tenimon-code", "Shared Devices & QR Code…", cx,
+                        items = items.child(self.menu_button("show-tenimon-code", "Sharing QR Code…", cx,
                             |this, _, _| { if let Some(host) = &mut this.share_host { host.pairing_visible = true; } this.menu = None; }));
                     }
+                    items = items.child(self.menu_button("show-paired-devices", "Paired Devices…", cx,
+                        |this, _, _| { this.paired_devices_open = true; this.menu = None; }));
                     items = if let Some(host) = &self.share_host {
                         items.child(self.menu_button(
                             "stop-tenimon-sharing",
@@ -3427,7 +3451,6 @@ impl Render for TerminalUi {
         if self.viewer_open() && !self.app.settings_open && !self.app.about_open {
             root = root.child(self.code_viewer(window, cx));
         }
-        if let Some(panel) = self.pairing_panel(window, cx) { root = root.child(panel); }
         if self.app.share_address.is_some() {
             let hosting = self.share_host_dialog;
             let compact = window.viewport_size().width < px(660.);

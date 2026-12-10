@@ -423,7 +423,7 @@ impl Pairing {
     }
     pub fn devices(&self) -> Result<Vec<DeviceInfo>> {
         let Some(shared) = &self.shared else {
-            return Ok(Vec::new());
+            return saved_devices();
         };
         let state = shared.state.lock().unwrap();
         Ok(shared
@@ -432,41 +432,20 @@ impl Pairing {
             .devices
             .into_iter()
             .filter(|d| !d.revoked)
-            .map(|d| DeviceInfo {
-                connected: state.sessions.iter().any(|s| s.device == d.id),
-                id: d.id,
-                name: d.machine.name,
-                note: d.note,
-                os: d.machine.os,
-                version: d.machine.version,
-                joined: d.joined,
-                last_seen: d.last_seen,
-                view: d.view,
-                control: d.control,
+            .map(|d| {
+                let connected = state.sessions.iter().any(|s| s.device == d.id);
+                device_info(d, connected)
             })
             .collect())
     }
     pub fn manage(&self, id: &str, action: DeviceAction) -> Result<()> {
-        let shared = self.shared.as_ref().context("Sharing is unavailable")?;
+        let Some(shared) = self.shared.as_ref() else {
+            return manage_saved_device(id, action);
+        };
         let state = shared.state.lock().unwrap();
-        shared.store.update(|vault| {
-            let device = vault
-                .devices
-                .iter_mut()
-                .find(|d| d.id == id && !d.revoked)
-                .context("Device no longer authorized")?;
-            match &action {
-                DeviceAction::Disconnect => {}
-                DeviceAction::Remove => {
-                    device.revoked = true;
-                    device.credential.clear();
-                }
-                DeviceAction::Note(note) => device.note = store::display(note),
-                DeviceAction::View(view) => device.view = *view,
-                DeviceAction::Control(control) => device.control = *control,
-            }
-            Ok(())
-        })?;
+        shared
+            .store
+            .update(|vault| update_device(vault, id, &action))?;
         if !matches!(action, DeviceAction::Note(_)) {
             for session in state.sessions.iter().filter(|s| s.device == id) {
                 session.cancel.send_replace(true);
@@ -474,6 +453,53 @@ impl Pairing {
         }
         super::super::wake_ui();
         Ok(())
+    }
+}
+pub fn saved_devices() -> Result<Vec<DeviceInfo>> {
+    if !store::Store::has_saved()? {
+        return Ok(Vec::new());
+    }
+    Ok(store::Store::open()?
+        .read()?
+        .devices
+        .into_iter()
+        .filter(|d| !d.revoked)
+        .map(|d| device_info(d, false))
+        .collect())
+}
+pub fn manage_saved_device(id: &str, action: DeviceAction) -> Result<()> {
+    store::Store::open()?.update(|vault| update_device(vault, id, &action))
+}
+fn update_device(vault: &mut store::Vault, id: &str, action: &DeviceAction) -> Result<()> {
+    let device = vault
+        .devices
+        .iter_mut()
+        .find(|d| d.id == id && !d.revoked)
+        .context("Device no longer authorized")?;
+    match action {
+        DeviceAction::Disconnect => {}
+        DeviceAction::Remove => {
+            device.revoked = true;
+            device.credential.clear();
+        }
+        DeviceAction::Note(note) => device.note = store::display(note),
+        DeviceAction::View(view) => device.view = *view,
+        DeviceAction::Control(control) => device.control = *control,
+    }
+    Ok(())
+}
+fn device_info(d: store::Device, connected: bool) -> DeviceInfo {
+    DeviceInfo {
+        connected,
+        id: d.id,
+        name: d.machine.name,
+        note: d.note,
+        os: d.machine.os,
+        version: d.machine.version,
+        joined: d.joined,
+        last_seen: d.last_seen,
+        view: d.view,
+        control: d.control,
     }
 }
 #[derive(Clone)]

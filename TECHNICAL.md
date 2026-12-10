@@ -1061,7 +1061,7 @@ Server 自动发出一段新的随机数据，客户端用保存的设备凭据�
 
 每条记录保存机器名称、本地备注、操作系统及版本、Tenimon 版本、首次加入时间、最近连接时间、观看 / 控制权限，以及当前是否连接。Server 的加入时间以 Server 保存授权成功的时间为准。名称和操作系统由对端上报，只作为展示信息；识别授权靠设备凭据，不靠名称或 IP 地址。
 
-共享开启时，从 **Tools → Shared Devices & QR Code…** 打开二维码及对端设备列表；macOS 使用屏幕顶部的系统 Tools 菜单，Windows / Linux 使用窗口内的 Tools 菜单。关闭面板只隐藏，不停止共享，仍可从同一入口再次打开。
+macOS / Windows 使用两个独立窗口：**Sharing QR Code…** 显示共享二维码，**Paired Devices…** 管理已配对设备。窗口采用与 About 相同的原生标题栏和关闭方式，不再覆盖终端。重复点击菜单会激活已打开的窗口；关闭二维码窗口不停止共享，可从菜单再次打开。设备窗口在未开启共享时也可查看保存的设备、修改备注和权限、移除授权；共享时额外显示在线状态并支持断开连接。macOS 的共享入口集中在屏幕顶部独立的 **Sharing** 菜单，二维码为 **Sharing → Sharing QR Code…**，设备管理为 **Sharing → Paired Devices…**；Windows 使用窗口内的 Tools 菜单。Linux 仍从 **Tools → Shared Devices & QR Code…** 打开合并面板。
 
 Server 列表管理“哪些客户端可以看我”；客户端列表保存“我连接过的 Server”。Server 移除客户端代表撤销授权，客户端删除自己的列表记录只代表本机忘记这台 Server。
 

@@ -2,76 +2,117 @@ use super::*;
 use crate::direct_share::pairing::{DeviceAction, Status};
 use gpui_component::Disableable;
 
+pub(super) struct PairingWindow {
+    terminal: gpui::WeakEntity<TerminalUi>,
+    devices: bool,
+    _subscription: gpui::Subscription,
+}
+impl Render for PairingWindow {
+    fn render(&mut self, window: &mut Window, cx: &mut ViewContext<Self>) -> impl IntoElement {
+        let Some(terminal) = self.terminal.upgrade() else {
+            window.remove_window();
+            return div().into_any_element();
+        };
+        if !self.devices && terminal.read(cx).share_host.is_none() {
+            window.remove_window();
+            return div().into_any_element();
+        }
+        terminal.update(cx, |terminal, cx| {
+            if self.devices {
+                terminal.paired_devices_panel(window, cx)
+            } else {
+                terminal
+                    .pairing_panel(window, cx)
+                    .unwrap_or_else(|| div().into_any_element())
+            }
+        })
+    }
+}
+
 impl TerminalUi {
+    pub(super) fn open_pairing_window(terminal: gpui::Entity<Self>, devices: bool, cx: &mut App) {
+        let existing = if devices {
+            terminal.read(cx).paired_devices_window
+        } else {
+            terminal.read(cx).pairing_window
+        };
+        if let Some(handle) = existing {
+            if handle
+                .update(cx, |_, window, _| window.activate_window())
+                .is_ok()
+            {
+                return;
+            }
+        }
+        if devices {
+            terminal.update(cx, |terminal, _| terminal.pairing_notes.clear());
+        }
+        let owner = terminal.clone();
+        let dimensions = if devices {
+            size(px(440.), px(520.))
+        } else {
+            size(px(360.), px(460.))
+        };
+        let bounds = Bounds::centered(None, dimensions, cx);
+        match cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(gpui::TitlebarOptions {
+                    title: Some(
+                        if devices {
+                            "Paired Devices"
+                        } else {
+                            "Connect with Tenimon"
+                        }
+                        .into(),
+                    ),
+                    appears_transparent: false,
+                    traffic_light_position: None,
+                }),
+                is_resizable: false,
+                is_minimizable: false,
+                ..Default::default()
+            },
+            move |window, cx| {
+                let closing = terminal.downgrade();
+                window.on_window_should_close(cx, move |_, cx| {
+                    if let Some(terminal) = closing.upgrade() {
+                        terminal.update(cx, |terminal, _| {
+                            if devices {
+                                terminal.paired_devices_window = None;
+                            } else {
+                                terminal.pairing_window = None;
+                            }
+                        });
+                    }
+                    true
+                });
+                let view = cx.new(|cx| PairingWindow {
+                    terminal: terminal.downgrade(),
+                    devices,
+                    _subscription: cx.observe(&terminal, |_, _, cx| cx.notify()),
+                });
+                cx.new(|cx| Root::new(view, window, cx))
+            },
+        ) {
+            Ok(handle) => owner.update(cx, |terminal, _| {
+                if devices {
+                    terminal.paired_devices_window = Some(handle);
+                } else {
+                    terminal.pairing_window = Some(handle);
+                }
+            }),
+            Err(error) => tracing::error!(%error, "Could not open sharing window"),
+        }
+    }
+
     pub(super) fn pairing_panel(
         &mut self,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut ViewContext<Self>,
     ) -> Option<gpui::AnyElement> {
         let host = self.share_host.as_ref()?;
-        if !host.pairing_visible {
-            self.pairing_drag_offset = None;
-            return None;
-        }
         let theme = self.app.theme;
-        let viewport = window.viewport_size();
-        let width = px(320.).min((viewport.width - px(24.)).max(px(1.)));
-        let height = px(464.).min((viewport.height - px(24.)).max(px(1.)));
-        let max_x = (viewport.width - width).max(px(0.));
-        let max_y = (viewport.height - height).max(px(0.));
-        let position = self
-            .pairing_position
-            .unwrap_or(point(max_x / 2., max_y / 2.));
-        let position = point(
-            position.x.max(px(0.)).min(max_x),
-            position.y.max(px(0.)).min(max_y),
-        );
-        self.pairing_position = Some(position);
-
-        let header = div()
-            .h(px(48.))
-            .px(px(16.))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .justify_between()
-            .border_b_1()
-            .border_color(theme.border())
-            .child(
-                div()
-                    .id("sharing-drag-handle")
-                    .flex_1()
-                    .h_full()
-                    .flex()
-                    .items_center()
-                    .text_size(px(15.))
-                    .cursor(if self.pairing_drag_offset.is_some() {
-                        gpui::CursorStyle::ClosedHand
-                    } else {
-                        gpui::CursorStyle::OpenHand
-                    })
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                            this.pairing_drag_offset = Some(event.position - position);
-                            cx.stop_propagation();
-                            cx.notify();
-                        }),
-                    )
-                    .child("Connect with Tenimon"),
-            )
-            .child(
-                Button::new("close-sharing-code")
-                    .icon(IconName::Close)
-                    .small()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(host) = &mut this.share_host {
-                            host.pairing_visible = false;
-                        }
-                        this.pairing_drag_offset = None;
-                        cx.notify();
-                    })),
-            );
         let mut body = div()
             .id("sharing-code-content")
             .flex_1()
@@ -109,11 +150,87 @@ impl TerminalUi {
                         .child("Keep this code private."));
             }
         }
-        match host.pairing.devices() {
+        let footer = div()
+            .h(px(48.))
+            .px(px(16.))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_between()
+            .bg(theme.surface())
+            .border_t_1()
+            .border_color(theme.border())
+            .child(
+                Button::new("regenerate-sharing-code")
+                    .label(if matches!(host.pairing.status(), Status::Failed) {
+                        "Retry"
+                    } else {
+                        "New code"
+                    })
+                    .disabled(!self.app.sharing_settings.use_tailcat)
+                    .small()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(host) = &mut this.share_host {
+                            host.pairing.regenerate();
+                        }
+                        cx.notify();
+                    })),
+            )
+            .child(
+                Button::new("stop-code-sharing")
+                    .label("Stop sharing")
+                    .small()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.share_host = None;
+                        cx.notify();
+                    })),
+            );
+        Some(
+            div()
+                .size_full()
+                .overflow_hidden()
+                .font_family(self.app.font_settings.ui_family.clone())
+                .bg(theme.background())
+                .text_color(theme.foreground())
+                .flex()
+                .flex_col()
+                .child(body)
+                .child(footer)
+                .into_any_element(),
+        )
+    }
+
+    pub(super) fn paired_devices_panel(
+        &mut self,
+        window: &mut Window,
+        cx: &mut ViewContext<Self>,
+    ) -> gpui::AnyElement {
+        let theme = self.app.theme;
+        let mut body = div()
+            .id("paired-devices-content")
+            .size_full()
+            .overflow_y_scroll()
+            .p(px(20.))
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .font_family(self.app.font_settings.ui_family.clone())
+            .bg(theme.background())
+            .text_color(theme.foreground())
+            .text_size(px(12.));
+        let devices = if let Some(host) = &self.share_host {
+            host.pairing.devices()
+        } else {
+            direct_share::pairing::saved_devices()
+        };
+        match devices {
             Ok(devices) => {
                 self.pairing_notes
                     .retain(|id, _| devices.iter().any(|d| &d.id == id));
-                if !devices.is_empty() {
+                if devices.is_empty() {
+                    body = body
+                        .child("No paired devices yet. Scan a sharing QR code to pair a device.");
+                } else {
                     body = body.child(
                         div()
                             .w_full()
@@ -140,6 +257,7 @@ impl TerminalUi {
                     let control_id = id.clone();
                     let row = div()
                         .w_full()
+                        .flex_shrink_0()
                         .p(px(8.))
                         .border_1()
                         .border_color(theme.border())
@@ -173,14 +291,7 @@ impl TerminalUi {
                                 .small()
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     let text = note.read(cx).value().to_string();
-                                    if let Some(host) = &this.share_host {
-                                        if let Err(error) =
-                                            host.pairing.manage(&note_id, DeviceAction::Note(text))
-                                        {
-                                            this.app.error =
-                                                Some(format!("Cannot update device: {error:#}"));
-                                        }
-                                    }
+                                    this.manage_paired_device(&note_id, DeviceAction::Note(text));
                                     cx.notify();
                                 })),
                         )
@@ -195,16 +306,10 @@ impl TerminalUi {
                                         .checked(device.view)
                                         .small()
                                         .on_click(cx.listener(move |this, value: &bool, _, cx| {
-                                            if let Some(host) = &this.share_host {
-                                                if let Err(error) = host
-                                                    .pairing
-                                                    .manage(&view_id, DeviceAction::View(*value))
-                                                {
-                                                    this.app.error = Some(format!(
-                                                        "Cannot update permission: {error:#}"
-                                                    ));
-                                                }
-                                            }
+                                            this.manage_paired_device(
+                                                &view_id,
+                                                DeviceAction::View(*value),
+                                            );
                                             cx.notify();
                                         })),
                                 ),
@@ -220,16 +325,10 @@ impl TerminalUi {
                                         .checked(device.control)
                                         .small()
                                         .on_click(cx.listener(move |this, value: &bool, _, cx| {
-                                            if let Some(host) = &this.share_host {
-                                                if let Err(error) = host.pairing.manage(
-                                                    &control_id,
-                                                    DeviceAction::Control(*value),
-                                                ) {
-                                                    this.app.error = Some(format!(
-                                                        "Cannot update permission: {error:#}"
-                                                    ));
-                                                }
-                                            }
+                                            this.manage_paired_device(
+                                                &control_id,
+                                                DeviceAction::Control(*value),
+                                            );
                                             cx.notify();
                                         })),
                                 ),
@@ -244,16 +343,10 @@ impl TerminalUi {
                                         .small()
                                         .disabled(!device.connected)
                                         .on_click(cx.listener(move |this, _, _, cx| {
-                                            if let Some(host) = &this.share_host {
-                                                if let Err(error) = host.pairing.manage(
-                                                    &disconnect_id,
-                                                    DeviceAction::Disconnect,
-                                                ) {
-                                                    this.app.error = Some(format!(
-                                                        "Cannot disconnect device: {error:#}"
-                                                    ));
-                                                }
-                                            }
+                                            this.manage_paired_device(
+                                                &disconnect_id,
+                                                DeviceAction::Disconnect,
+                                            );
                                             cx.notify();
                                         })),
                                 )
@@ -262,15 +355,7 @@ impl TerminalUi {
                                         .label("Remove")
                                         .small()
                                         .on_click(cx.listener(move |this, _, _, cx| {
-                                            if let Some(host) = &this.share_host {
-                                                if let Err(error) =
-                                                    host.pairing.manage(&id, DeviceAction::Remove)
-                                                {
-                                                    this.app.error = Some(format!(
-                                                        "Cannot remove device: {error:#}"
-                                                    ));
-                                                }
-                                            }
+                                            this.manage_paired_device(&id, DeviceAction::Remove);
                                             cx.notify();
                                         })),
                                 ),
@@ -283,91 +368,17 @@ impl TerminalUi {
         if let Some(error) = &self.app.error {
             body = body.child(error.clone());
         }
-        let footer = div()
-            .h(px(48.))
-            .px(px(16.))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .justify_between()
-            .bg(theme.surface())
-            .border_t_1()
-            .border_color(theme.border())
-            .child(
-                Button::new("regenerate-sharing-code")
-                    .label(if matches!(host.pairing.status(), Status::Failed) { "Retry" } else { "New code" })
-                    .disabled(!self.app.sharing_settings.use_tailcat)
-                    .small()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(host) = &mut this.share_host {
-                            host.pairing.regenerate();
-                        }
-                        cx.notify();
-                    })),
-            )
-            .child(
-                Button::new("stop-code-sharing")
-                    .label("Stop sharing")
-                    .small()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.share_host = None;
-                        this.pairing_drag_offset = None;
-                        cx.notify();
-                    })),
-            );
-        let panel = div()
-            .absolute()
-            .left(position.x)
-            .top(position.y)
-            .w(width)
-            .h(height)
-            .rounded(px(12.))
-            .overflow_hidden()
-            .shadow_lg()
-            .bg(theme.background())
-            .text_color(theme.foreground())
-            .border_1()
-            .border_color(theme.border())
-            .flex()
-            .flex_col()
-            .child(header)
-            .child(body)
-            .child(footer);
-        Some(
-            div()
-                .absolute()
-                .inset_0()
-                .occlude()
-                .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
-                    if let Some(offset) = this.pairing_drag_offset {
-                        if !event.dragging() {
-                            this.pairing_drag_offset = None;
-                        } else {
-                            let next = event.position - offset;
-                            this.pairing_position = Some(point(
-                                next.x.max(px(0.)).min(max_x),
-                                next.y.max(px(0.)).min(max_y),
-                            ));
-                        }
-                        cx.notify();
-                    }
-                }))
-                .on_mouse_up(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.pairing_drag_offset = None;
-                        cx.notify();
-                    }),
-                )
-                .on_mouse_up_out(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.pairing_drag_offset = None;
-                        cx.notify();
-                    }),
-                )
-                .child(panel)
-                .into_any_element(),
-        )
+        body.into_any_element()
+    }
+
+    fn manage_paired_device(&mut self, id: &str, action: DeviceAction) {
+        let result = if let Some(host) = &self.share_host {
+            host.pairing.manage(id, action)
+        } else {
+            direct_share::pairing::manage_saved_device(id, action)
+        };
+        if let Err(error) = result {
+            self.app.error = Some(format!("Cannot update device: {error:#}"));
+        }
     }
 }
