@@ -195,6 +195,7 @@ impl Shared {
 }
 
 pub struct Pairing {
+    address: SocketAddr,
     child: Option<Child>,
     shared: Option<Arc<Shared>>,
     stop: Option<watch::Sender<bool>>,
@@ -206,6 +207,7 @@ pub struct Pairing {
 impl Pairing {
     pub fn start(address: SocketAddr, enabled: bool) -> Self {
         let mut pairing = Self {
+            address,
             child: None,
             shared: None,
             stop: None,
@@ -366,8 +368,20 @@ impl Pairing {
     pub fn mark_copied(&mut self) {
         self.copied = true;
     }
+    pub fn retry(&mut self) {
+        let address = self.address;
+        let enabled = self.enabled;
+        // Drop partial startup resources, including the host lease, before retrying.
+        let old = std::mem::replace(self, Self::start(address, false));
+        drop(old);
+        *self = Self::start(address, enabled);
+    }
     pub fn regenerate(&mut self) {
         self.copied = false;
+        if matches!(self.status(), Status::Failed) {
+            self.retry();
+            return;
+        }
         if let Some(shared) = &self.shared {
             if let Err(error) = shared.regenerate() {
                 self.error = Some(format!("Cannot generate invitation: {error:#}"));

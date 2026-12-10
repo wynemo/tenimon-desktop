@@ -1,15 +1,20 @@
-//! Encrypted pairing state, serialized across threads and application processes.
+//! Persistent pairing state, serialized across threads and application processes.
 use super::*;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use ring::{
-    aead,
-    rand::{SecureRandom, SystemRandom},
-};
+#[cfg(not(target_os = "macos"))]
+use ring::aead;
+use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use std::{fs::File, sync::Mutex};
 
+#[cfg(target_os = "linux")]
 const SERVICE: &str = "com.tenimon.pairing.v2";
+#[cfg(not(target_os = "macos"))]
 const AAD: &[u8] = b"tenimon-pairing-v2";
+#[cfg(target_os = "macos")]
+const VAULT_FILE: &str = "pairing.json";
+#[cfg(not(target_os = "macos"))]
+const VAULT_FILE: &str = "vault.bin";
 static LOCAL: Mutex<()> = Mutex::new(());
 
 pub fn random() -> Result<[u8; 32]> {
@@ -119,29 +124,46 @@ pub struct Vault {
 
 pub struct Store {
     directory: PathBuf,
+    #[cfg(not(target_os = "macos"))]
     key: Zeroizing<Vec<u8>>,
 }
 impl Store {
     pub fn open() -> Result<Self> {
+        #[cfg(target_os = "macos")]
+        {
+            Ok(Self {
+                directory: data_dir()?,
+            })
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let directory = data_dir()?.join("pairing-v2");
+            fs::create_dir_all(&directory)?;
+            let directory = fs::canonicalize(directory)?;
+            private(&directory)?;
+            let _local = LOCAL
+                .lock()
+                .map_err(|_| anyhow::anyhow!("Pairing storage unavailable"))?;
+            let lock = lock(&directory.join("vault.lock"))?;
+            lock.lock()?;
+            let account = {
+                use sha2::{Digest, Sha256};
+                encode(&Sha256::digest(directory.to_string_lossy().as_bytes()))
+            };
+            let key = master_key(&directory, &account, directory.join(VAULT_FILE).exists())?;
+            ensure!(key.len() == 32, "Invalid pairing master key");
+            Ok(Self {
+                directory,
+                key: Zeroizing::new(key),
+            })
+        }
+    }
+    pub fn has_saved() -> Result<bool> {
+        #[cfg(target_os = "macos")]
+        let directory = data_dir()?;
+        #[cfg(not(target_os = "macos"))]
         let directory = data_dir()?.join("pairing-v2");
-        fs::create_dir_all(&directory)?;
-        let directory = fs::canonicalize(directory)?;
-        private(&directory)?;
-        let _local = LOCAL
-            .lock()
-            .map_err(|_| anyhow::anyhow!("Pairing storage unavailable"))?;
-        let lock = lock(&directory.join("vault.lock"))?;
-        lock.lock()?;
-        let account = {
-            use sha2::{Digest, Sha256};
-            encode(&Sha256::digest(directory.to_string_lossy().as_bytes()))
-        };
-        let key = master_key(&directory, &account, directory.join("vault.bin").exists())?;
-        ensure!(key.len() == 32, "Invalid pairing master key");
-        Ok(Self {
-            directory,
-            key: Zeroizing::new(key),
-        })
+        Ok(directory.join(VAULT_FILE).exists())
     }
     pub fn read(&self) -> Result<Vault> {
         self.access(|_| Ok(()), false).map(|(v, ())| v)
@@ -157,48 +179,66 @@ impl Store {
         let _local = LOCAL
             .lock()
             .map_err(|_| anyhow::anyhow!("Pairing storage unavailable"))?;
-        let lock = lock(&self.directory.join("vault.lock"))?;
+        #[cfg(target_os = "macos")]
+        let lock_name = "pairing.lock";
+        #[cfg(not(target_os = "macos"))]
+        let lock_name = "vault.lock";
+        let lock = lock(&self.directory.join(lock_name))?;
         lock.lock()?;
-        let path = self.directory.join("vault.bin");
+        let path = self.directory.join(VAULT_FILE);
         let mut vault = if let Some(bytes) = read_saved(&path, 8 * 1024 * 1024)? {
-            ensure!(bytes.len() >= 12 + 16, "Invalid pairing vault");
-            let nonce: [u8; 12] = bytes[..12].try_into()?;
-            let mut data = Zeroizing::new(bytes[12..].to_vec());
-            let cipher = aead::LessSafeKey::new(
-                aead::UnboundKey::new(&aead::AES_256_GCM, &self.key)
-                    .map_err(|_| anyhow::anyhow!("Invalid pairing key"))?,
-            );
-            let clear = cipher
-                .open_in_place(
-                    aead::Nonce::assume_unique_for_key(nonce),
-                    aead::Aad::from(AAD),
-                    &mut data,
-                )
-                .map_err(|_| anyhow::anyhow!("Cannot decrypt pairing vault"))?;
-            serde_json::from_slice(clear).context("Invalid pairing vault")?
+            #[cfg(target_os = "macos")]
+            {
+                serde_json::from_slice(&bytes).context("Invalid pairing data")?
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                ensure!(bytes.len() >= 12 + 16, "Invalid pairing vault");
+                let nonce: [u8; 12] = bytes[..12].try_into()?;
+                let mut data = Zeroizing::new(bytes[12..].to_vec());
+                let cipher = aead::LessSafeKey::new(
+                    aead::UnboundKey::new(&aead::AES_256_GCM, &self.key)
+                        .map_err(|_| anyhow::anyhow!("Invalid pairing key"))?,
+                );
+                let clear = cipher
+                    .open_in_place(
+                        aead::Nonce::assume_unique_for_key(nonce),
+                        aead::Aad::from(AAD),
+                        &mut data,
+                    )
+                    .map_err(|_| anyhow::anyhow!("Cannot decrypt pairing vault"))?;
+                serde_json::from_slice(clear).context("Invalid pairing vault")?
+            }
         } else {
             Vault::default()
         };
         let out = change(&mut vault)?;
         if save {
-            let mut nonce = [0u8; 12];
-            SystemRandom::new()
-                .fill(&mut nonce)
-                .map_err(|_| anyhow::anyhow!("Secure randomness unavailable"))?;
-            let mut data = Zeroizing::new(serde_json::to_vec(&vault)?);
-            let cipher = aead::LessSafeKey::new(
-                aead::UnboundKey::new(&aead::AES_256_GCM, &self.key)
-                    .map_err(|_| anyhow::anyhow!("Invalid pairing key"))?,
-            );
-            cipher
-                .seal_in_place_append_tag(
-                    aead::Nonce::assume_unique_for_key(nonce),
-                    aead::Aad::from(AAD),
-                    &mut *data,
-                )
-                .map_err(|_| anyhow::anyhow!("Cannot encrypt pairing vault"))?;
+            #[cfg(target_os = "macos")]
+            let data = Zeroizing::new(serde_json::to_vec(&vault)?);
+            #[cfg(not(target_os = "macos"))]
+            let (nonce, data) = {
+                let mut nonce = [0u8; 12];
+                SystemRandom::new()
+                    .fill(&mut nonce)
+                    .map_err(|_| anyhow::anyhow!("Secure randomness unavailable"))?;
+                let mut data = Zeroizing::new(serde_json::to_vec(&vault)?);
+                let cipher = aead::LessSafeKey::new(
+                    aead::UnboundKey::new(&aead::AES_256_GCM, &self.key)
+                        .map_err(|_| anyhow::anyhow!("Invalid pairing key"))?,
+                );
+                cipher
+                    .seal_in_place_append_tag(
+                        aead::Nonce::assume_unique_for_key(nonce),
+                        aead::Aad::from(AAD),
+                        &mut *data,
+                    )
+                    .map_err(|_| anyhow::anyhow!("Cannot encrypt pairing vault"))?;
+                (nonce, data)
+            };
             let mut file = tempfile::NamedTempFile::new_in(&self.directory)?;
             private(file.path())?;
+            #[cfg(not(target_os = "macos"))]
             file.write_all(&nonce)?;
             file.write_all(&data)?;
             file.as_file().sync_all()?;
@@ -207,7 +247,11 @@ impl Store {
         Ok((vault, out))
     }
     pub fn host_lease(&self) -> Result<File> {
-        let file = lock(&self.directory.join("host.lock"))?;
+        #[cfg(target_os = "macos")]
+        let lock_name = "pairing-host.lock";
+        #[cfg(not(target_os = "macos"))]
+        let lock_name = "host.lock";
+        let file = lock(&self.directory.join(lock_name))?;
         file.try_lock().map_err(|_| {
             anyhow::anyhow!("Another authenticated sharing service is already running")
         })?;
@@ -225,7 +269,9 @@ fn lock(path: &Path) -> Result<File> {
     Ok(file)
 }
 pub(super) fn private(path: &Path) -> Result<()> {
-    #[cfg(unix)]
+    #[cfg(target_os = "macos")]
+    let _ = path;
+    #[cfg(all(unix, not(target_os = "macos")))]
     {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(
@@ -266,21 +312,6 @@ pub(super) fn private(path: &Path) -> Result<()> {
         ensure!(ok != 0, "Cannot restrict pairing file access");
     }
     Ok(())
-}
-
-#[cfg(target_os = "macos")]
-fn master_key(_: &Path, account: &str, exists: bool) -> Result<Vec<u8>> {
-    use security_framework::passwords::{get_generic_password, set_generic_password};
-    match get_generic_password(SERVICE, account) {
-        Ok(key) => Ok(key),
-        Err(error) if error.code() == -25300 && !exists => {
-            let key = random()?;
-            set_generic_password(SERVICE, account, &key)
-                .context("Cannot save pairing key in Keychain")?;
-            Ok(key.to_vec())
-        }
-        Err(_) => anyhow::bail!("Pairing Keychain key unavailable; unlock the system Keychain"),
-    }
 }
 
 #[cfg(target_os = "linux")]

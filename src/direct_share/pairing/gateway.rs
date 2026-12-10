@@ -65,8 +65,10 @@ pub async fn run(
                 tasks.spawn(async move {
                     let _permit = permit;
                     // Authentication errors must not echo remote frames or secrets.
-                    if handle(socket, acceptor, shared).await.is_err() {
-                        tracing::debug!("Authenticated sharing connection ended or rejected");
+                    if let Err(error) = handle(socket, acceptor, shared).await {
+                        // All protocol parse errors are fixed messages, with no
+                        // request payload, invitation, credential or TLS exporter.
+                        tracing::warn!(error = %format!("{error:#}"), "Authenticated sharing connection ended or rejected");
                     }
                 });
             }
@@ -82,7 +84,12 @@ async fn handle(
     shared: Arc<Shared>,
 ) -> Result<()> {
     socket.set_nodelay(true)?;
-    let mut stream = timeout(IO_TIMEOUT, acceptor.accept(socket)).await??;
+    tracing::info!("Authenticated sharing transport connected; negotiating TLS");
+    let mut stream = timeout(IO_TIMEOUT, acceptor.accept(socket))
+        .await
+        .context("Pairing TLS handshake timed out")?
+        .context("Pairing TLS handshake failed")?;
+    tracing::info!("Authenticated sharing TLS handshake completed");
     match stream.get_ref().1.alpn_protocol() {
         Some(protocol::SCREEN) => screen(stream, shared).await,
         Some(protocol::CLIPBOARD) => {
@@ -128,7 +135,11 @@ async fn screen(
     mut stream: tokio_rustls::server::TlsStream<TcpStream>,
     shared: Arc<Shared>,
 ) -> Result<()> {
-    let request = timeout(IO_TIMEOUT, protocol::verify(&mut stream, &shared)).await??;
+    let request = timeout(IO_TIMEOUT, protocol::verify(&mut stream, &shared))
+        .await
+        .context("Pairing device authentication timed out")?
+        .context("Pairing device authentication rejected")?;
+    tracing::info!("Authenticated sharing device proof verified");
     let _screen = shared
         .screen
         .try_lock()
@@ -169,7 +180,10 @@ async fn screen(
         let authorization = protocol::commit(shared.clone(), request)?;
         Ok::<_, anyhow::Error>((local, authorization, header))
     })
-    .await??;
+    .await
+    .context("Pairing local screen setup timed out")?
+    .context("Pairing local screen setup failed")?;
+    tracing::info!("Authenticated sharing local screen setup completed");
     let mut cancelled = authorization.cancelled.clone();
     let session = async {
         protocol::write(&mut stream, &authorization.reply).await?;
@@ -199,6 +213,7 @@ async fn screen(
         return Ok(());
     }
     tokio::select! { result = timeout(IO_TIMEOUT, session) => result??, _ = cancelled.changed() => return Ok(()) }
+    tracing::info!("Authenticated sharing device authorization saved by viewer");
     // Do not retain the just-delivered credential in the live session object.
     if let Some(credential) = authorization.reply.credential.as_mut() {
         use zeroize::Zeroize;

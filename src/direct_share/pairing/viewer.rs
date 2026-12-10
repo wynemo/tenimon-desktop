@@ -102,7 +102,7 @@ pub fn prepare(address: &str) -> Result<Option<Target>> {
     }
 }
 pub fn profiles() -> Result<Vec<ConnectionProfile>> {
-    if !data_dir()?.join("pairing-v2/vault.bin").exists() {
+    if !store::Store::has_saved()? {
         return Ok(Vec::new());
     }
     Ok(store::Store::open()?

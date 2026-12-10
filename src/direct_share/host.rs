@@ -330,7 +330,10 @@ async fn serve(
         token[16..].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
         let mut header = vec![u8::from(cfg!(target_os = "macos")), u8::from(enabled)];
         header.extend_from_slice(&token);
-        timeout(IO_TIMEOUT, stream.write_all(&header)).await??;
+        timeout(IO_TIMEOUT, async {
+            stream.write_all(&header).await?;
+            stream.flush().await
+        }).await??;
     }
     let (clipboard_ready, clipboard_attached) = oneshot::channel();
     let attachment = async {

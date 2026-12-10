@@ -29,12 +29,38 @@ pub fn fingerprint(cert: &[u8]) -> Result<String> {
 }
 pub fn server_config(store: &store::Store) -> Result<(ServerConfig, String)> {
     let (certificate, key) = store.update(|vault| {
-        if vault.certificate.is_empty() {
-            let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ED25519)?;
+        // Apple Network.framework clients need a certificate signature algorithm
+        // they advertise in TLS. Use the same P-256 identity as IP direct sharing.
+        let legacy_identity = if vault.certificate.is_empty() {
+            false
+        } else {
+            use x509_parser::prelude::FromDer;
+            let (_, certificate) =
+                x509_parser::certificate::X509Certificate::from_der(&vault.certificate)
+                    .map_err(|_| anyhow::anyhow!("Invalid sharing certificate"))?;
+            certificate
+                .tbs_certificate
+                .subject_pki
+                .algorithm
+                .algorithm
+                .to_id_string()
+                == "1.3.101.112"
+        };
+        if vault.certificate.is_empty() || legacy_identity {
+            let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)?;
             let certificate = rcgen::CertificateParams::new(vec!["tenimon-paired.invalid".into()])?
                 .self_signed(&key)?;
             vault.certificate = certificate.der().to_vec();
             vault.private_key = key.serialize_der();
+            if legacy_identity {
+                // Previously pinned devices must explicitly pair with the new
+                // public key; never silently bypass their fingerprint checks.
+                vault.devices.clear();
+                vault.consumed = None;
+                tracing::info!(
+                    "Migrated pairing TLS identity to ECDSA P-256; devices must pair again"
+                );
+            }
         }
         Ok((
             vault.certificate.clone(),

@@ -295,7 +295,7 @@ impl TerminalUi {
             .border_color(theme.border())
             .child(
                 Button::new("regenerate-sharing-code")
-                    .label("New code")
+                    .label(if matches!(host.pairing.status(), Status::Failed) { "Retry" } else { "New code" })
                     .disabled(!self.app.sharing_settings.use_tailcat)
                     .small()
                     .on_click(cx.listener(|this, _, _, cx| {
