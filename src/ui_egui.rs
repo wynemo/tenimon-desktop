@@ -1078,7 +1078,7 @@ impl eframe::App for TerminalApp {
                         share_started = true;
                         ui.close();
                     }
-                    if self.share_host.is_some() && ui.button("Show connection QR code…").clicked() {
+                    if self.share_host.is_some() && ui.button("Shared Devices & QR Code…").clicked() {
                         if let Some(host) = &mut self.share_host { host.pairing_visible = true; }
                         ui.close();
                     }

@@ -209,6 +209,7 @@ gpui::actions!(
         Reconnect,
         ConnectShare,
         StartSharing,
+        ShowSharing,
         StopSharing,
         OpenLog,
         Quit
@@ -252,6 +253,7 @@ fn install_native_menus(cx: &mut App) {
             items: vec![
                 Item::action("Connect to Tenimon…", ConnectShare),
                 Item::action("Start Tenimon Sharing…", StartSharing),
+                Item::action("Shared Devices & QR Code…", ShowSharing),
                 Item::action("Stop Tenimon Sharing", StopSharing),
                 Item::action("Open Log File", OpenLog),
             ],
@@ -301,6 +303,11 @@ impl TerminalUi {
                 this.open_share_dialog(true, window, cx);
             }
         });
+        if self.share_host.is_some() {
+            handle!(ShowSharing, |this: &mut Self, _, _| {
+                if let Some(host) = &mut this.share_host { host.pairing_visible = true; }
+            });
+        }
         handle!(StopSharing, |this: &mut Self, _, _| {
             this.share_host = None;
         });
@@ -3200,7 +3207,7 @@ impl Render for TerminalUi {
                 ));
                 {
                     if self.share_host.is_some() {
-                        items = items.child(self.menu_button("show-tenimon-code", "Show connection QR code…", cx,
+                        items = items.child(self.menu_button("show-tenimon-code", "Shared Devices & QR Code…", cx,
                             |this, _, _| { if let Some(host) = &mut this.share_host { host.pairing_visible = true; } this.menu = None; }));
                     }
                     items = if let Some(host) = &self.share_host {
