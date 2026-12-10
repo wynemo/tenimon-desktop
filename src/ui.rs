@@ -3018,12 +3018,12 @@ impl Render for TerminalUi {
                 .flex()
                 .flex_col()
                 .gap(px(3.))
-                .child(div().truncate().text_size(rems(16. / 12.)).child(name));
+                .child(div().truncate().text_size(rems(1.)).child(name));
             if let Some(directory) = directory {
                 details = details.child(
                     div()
                         .truncate()
-                        .text_size(rems(14. / 12.))
+                        .text_size(rems(1.))
                         .opacity(0.7)
                         .child(directory),
                 );
