@@ -26,7 +26,7 @@ mod transport;
 type ServerStream = tokio_rustls::server::TlsStream<TcpStream>;
 type Stop<'a, F> = std::pin::Pin<&'a mut F>;
 
-pub fn run(address: SocketAddr, options: &Options) -> Result<()> {
+pub fn run(address: SocketAddr, options: &Options, use_tailcat: bool) -> Result<()> {
     #[cfg(windows)]
     {
         use tenimon::screen_share::windows::{prepare, privilege};
@@ -59,12 +59,33 @@ pub fn run(address: SocketAddr, options: &Options) -> Result<()> {
             }
         };
         let listener = bind(address)?;
-        eprintln!(
-            "Tenimon sharing on {}. Press Ctrl+C to stop.",
-            listener.local_addr()?
-        );
-        listen(listener, config()?, options, stopped).await
+        let address = listener.local_addr()?;
+        let pairing = super::pairing::Pairing::start(address, use_tailcat);
+        match pairing.error() {
+            Some(error) => eprintln!("Tailcat sharing unavailable: {error}"),
+            None if use_tailcat => {
+                eprintln!("Starting Tailcat; run tenimon --share-link for the invitation link.");
+                print_share_link(address.port());
+            }
+            None => {}
+        }
+        eprintln!("Tenimon sharing on {address}. Press Ctrl+C to stop.");
+        let result = listen(listener, config()?, options, stopped).await;
+        drop(pairing);
+        result
     })
+}
+
+fn print_share_link(port: u16) {
+    std::thread::spawn(move || {
+        for _ in 0..60 {
+            if let Ok(link) = super::pairing::current_link(Some(port)) {
+                println!("Tenimon sharing link: {link}");
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+    });
 }
 
 pub struct Host {
@@ -235,7 +256,7 @@ fn config() -> Result<ServerConfig> {
     let saved = if let Some(saved) = load()? {
         saved
     } else {
-        let identity = rcgen::generate_simple_self_signed(vec!["yiterm-direct.invalid".into()])?;
+        let identity = rcgen::generate_simple_self_signed(vec!["tenimon-direct.invalid".into()])?;
         let cert = identity.cert.der();
         let key = Zeroizing::new(identity.signing_key.serialize_der());
         let mut bytes = Zeroizing::new(Vec::with_capacity(2 + cert.len() + key.len()));

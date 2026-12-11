@@ -1862,7 +1862,15 @@ fn main() -> Result<()> {
         #[cfg(target_os = "macos")]
         let _logging = logging::init(args.config.as_deref(), args.log_filter.as_deref())?;
         #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-        return direct_share::host::run(address, &args.screen_share);
+        {
+            let path = args
+                .config
+                .clone()
+                .map(Ok)
+                .unwrap_or_else(logging::config_path)?;
+            let use_tailcat = settings::load_sharing(&path)?.use_tailcat;
+            return direct_share::host::run(address, &args.screen_share, use_tailcat);
+        }
         #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
         anyhow::bail!(
             "Tenimon direct sharing requires a macOS, Windows or Linux X11 host ({address})"
