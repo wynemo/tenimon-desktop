@@ -43,8 +43,8 @@ impl Invitation {
         let url = url::Url::parse(&message.url)?;
         ensure!(
             url.scheme() == "tenimon"
-                && url.host_str() == Some("tenimon")
-                && url.path() == "/connect",
+                && ((url.host_str() == Some("connect") && url.path().is_empty())
+                    || (url.host_str() == Some("tenimon") && url.path() == "/connect")),
             "Invalid sharing link"
         );
         // Integer scaling keeps every QR module sharp, including its quiet zone.
@@ -165,7 +165,7 @@ impl Shared {
         let id = uuid::Uuid::new_v4().to_string();
         let secret = store::random()?;
         let expires = store::now() + 30 * 60;
-        let mut url = url::Url::parse("tenimon://tenimon/connect")?;
+        let mut url = url::Url::parse("tenimon://connect")?;
         url.query_pairs_mut().extend_pairs([
             ("v", "2"),
             ("address", address),

@@ -25,8 +25,8 @@ pub fn prepare(address: &str) -> Result<Option<Target>> {
         let url = url::Url::parse(address).map_err(|_| invalid())?;
         ensure!(
             url.scheme() == "tenimon"
-                && url.host_str() == Some("tenimon")
-                && url.path() == "/connect"
+                && ((url.host_str() == Some("connect") && url.path().is_empty())
+                    || (url.host_str() == Some("tenimon") && url.path() == "/connect"))
                 && url.fragment().is_none(),
             "Invalid Tenimon invitation"
         );
