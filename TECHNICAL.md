@@ -8,9 +8,9 @@ Rust 原生终端，Windows / macOS 使用 GPUI 0.2.2，Linux 保留原有 egui 
 
 ## 运行
 
-首次启动时，如果新的配置或数据目录尚不存在，会将对应的旧 `yiterm` 目录迁移到 `tenimon`；已有新目录时不覆盖。配置、共享身份、连接记录及 Windows 浏览器数据会保留，迁移失败会报告错误。环境变量使用 `TENIMON_*`（如 `TENIMON_LOG_DIRECTORY`、`TENIMON_LOG`、`TENIMON_PROFILE`、`TENIMON_SOCKS5_USER`），旧变量需更新；旧 SSH 环境清理仍保留兼容。日志过滤使用 `tenimon` / `tenimon::…`，旧 TOML 中的 `yiterm` 过滤标识在读取时自动转换。
+配置、数据和 Windows 浏览器数据直接使用 `tenimon` 目录，不再迁移旧版本目录。环境变量使用 `TENIMON_*`（如 `TENIMON_LOG_DIRECTORY`、`TENIMON_LOG`、`TENIMON_PROFILE`、`TENIMON_SOCKS5_USER`），不再读取或清理旧名称变量。日志过滤使用 `tenimon` / `tenimon::…`，不再转换旧过滤标识。
 
-发布产物使用 `tenimon` 名称：主程序为 `tenimon` / `tenimon.exe`，macOS 应用为 `tenimon.app`，共享辅助程序为 `tenimon-tailcat` / `tenimon-tailcat.exe`，压缩包前缀为 `tenimon-<版本>-<平台>`。仓库为 `wynemo/tenimon-desktop`。内部 Rust crate、配置目录、日志标识和环境变量统一使用 `tenimon` / `TENIMON_*`；协议名称、握手和 `tenimon://yiterm/connect` 二维码格式不变。
+发布产物使用 `tenimon` 名称：主程序为 `tenimon` / `tenimon.exe`，macOS 应用为 `tenimon.app`，共享辅助程序为 `tenimon-tailcat` / `tenimon-tailcat.exe`，压缩包前缀为 `tenimon-<版本>-<平台>`。仓库为 `wynemo/tenimon-desktop`。内部 Rust crate、配置目录、日志标识和环境变量统一使用 `tenimon` / `TENIMON_*`；屏幕共享协议名称和控制序列保留原标识，二维码使用 `tenimon://tenimon/connect`，不再接受旧链接。
 
 ### 项目图标
 
@@ -369,7 +369,7 @@ TENIMON_LOG='warn,tenimon=debug' cargo run --release
 
 文件名为 `tenimon.<UTC日期>.log`，包含 PID、UTC 时间、级别、线程、模块和事件字段。主程序使用 `tracing-appender` 统一写文件、按天轮转和清理历史文件；Windows SSH wrapper 通过带随机令牌认证的本机回环 IPC 转发日志，不打开日志文件。后台有界队列写入，正常退出时刷盘；队列满时丢弃日志，并在退出时报告数量。异常强制终止可能丢失尚未刷盘的日志。
 
-按 UTC 天轮转，最多保留 `max_files` 个日期文件。迁移目录时保留旧版本的 `yiterm-...` / `yiterm.*.log` 文件，新日志使用 `tenimon.` 前缀。此设置不限制单个文件大小。目录无法创建或文件无法打开时在状态栏提示；SSH wrapper 无法连接日志转发服务时会在终端显示错误。
+按 UTC 天轮转，最多保留 `max_files` 个日期文件。日志直接写入当前配置的目录，不迁移旧版本日志目录；文件使用 `tenimon.` 前缀。此设置不限制单个文件大小。目录无法创建或文件无法打开时在状态栏提示；SSH wrapper 无法连接日志转发服务时会在终端显示错误。
 
 不记录终端输出、用户输入、剪贴板正文和图片内容。Windows 内置 SSH wrapper 与主程序共用日志文件；SSH 配置解析失败时会记录具体失败项，便于排查 OpenSSH 配置。PTY、图片上传和粘贴也记录调用侧诊断信息。
 
@@ -1122,7 +1122,7 @@ use_tailcat = false
 `127.0.0.1:9443`。Tailcat 只转发 v2 认证入口，隧道内使用固定服务端口 9443，并映射到本机动态端口，无需额外开放公网入站端口或登录 Tailscale。二维码路径在机器之间使用 TLS 1.3 和新版认证入口，内部复用原有屏幕数据和输入协议；IP 直连仍使用 `yiterm-screen/4`。中继路径可能受共享 DERP
 带宽限制，直连、跨网络恢复和实际画面性能需在相应设备上验收。
 
-二维码编码 `tenimon://yiterm/connect?v=2&address=…&port=…&name=…&mode=standard&invitation=…&expires=…&secret=…&fingerprint=…`，
+二维码编码 `tenimon://tenimon/connect?v=2&address=…&port=…&name=…&mode=standard&invitation=…&expires=…&secret=…&fingerprint=…`，
 参数按 URL 规则编码，Tailcat 地址区分大小写且含秘密，不能公开或写入日志。
 **Copy connection link** 可用于无法扫码的设备，完整链接不在卡片内展开；二维码以整数模块缩放紧凑显示。可拖动标题栏移动卡片，窗口变小时卡片限制在可视范围并支持纵向滚动。右上角关闭按钮隐藏二维码，菜单
 **Tools → Shared Devices & QR Code…** 可重新打开；**New code** 只更换一次性邀请，旧邀请立即失效，helper 和已配对设备保持不变；**Stop sharing** 同时停止本地服务、认证入口和穿透 helper。
@@ -1275,7 +1275,7 @@ Base64 编解码；实际带宽收益取决于内容与输出分块，不能视�
 
 ### 复制和读取当前 Tenimon 连接链接
 
-共享二维码面板显示同一个完整 `tenimon://yiterm/connect?...` 链接，点击
+共享二维码面板显示同一个完整 `tenimon://tenimon/connect?...` 链接，点击
 **Copy connection link** 复制后显示 **Copied**。Tenimon 支持粘贴该链接导入连接。
 在已启动共享、二维码准备完成后，可以从同一桌面用户的命令行读取当前链接：
 

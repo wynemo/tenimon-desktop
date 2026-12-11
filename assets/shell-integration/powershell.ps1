@@ -49,7 +49,7 @@ function global:prompt {
             ([string][char]27 + '[?1016l')
         # The fragment is session-local metadata, never part of the file path.
         # Do not export the token to child programs (in particular ssh).
-        [Console]::Write($tenimonMouseReset + ('{0}]7;{1}#yiterm-cwd={2}{3}{4}' -f [char]27, $tenimonUri, $global:TenimonDirectoryToken, $tenimonSuffix, [char]7))
+        [Console]::Write($tenimonMouseReset + ('{0}]7;{1}#tenimon-cwd={2}{3}{4}' -f [char]27, $tenimonUri, $global:TenimonDirectoryToken, $tenimonSuffix, [char]7))
     } catch { }
     $tenimonPromptText
 }

@@ -62,17 +62,12 @@ impl Integration {
             "TENIMON_REAL_SSH",
             "TENIMON_SSH_DIRECTORY",
             "TENIMON_ORIGINAL_ZDOTDIR",
-            "YITERM_REAL_SSH",
-            "YITERM_SSH_DIRECTORY",
-            "YITERM_ORIGINAL_ZDOTDIR",
         ] {
             command.env_remove(key);
         }
         // A new Tenimon may itself have been launched inside an old Tenimon
         // shell. Remove only that verified legacy shim, not arbitrary paths.
-        if let Some(directory) = std::env::var_os("TENIMON_SSH_DIRECTORY")
-            .or_else(|| std::env::var_os("YITERM_SSH_DIRECTORY"))
-        {
+        if let Some(directory) = std::env::var_os("TENIMON_SSH_DIRECTORY") {
             let bin = PathBuf::from(directory).join("bin");
             if legacy_unix_ssh_shim(&bin.join("ssh")) {
                 let paths = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
@@ -361,15 +356,13 @@ fn bundled_windows_ssh(path: &Path) -> bool {
     path.file_name()
         .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case("ssh.exe"))
         && path.parent().is_some_and(|parent| {
-            (parent.join("tenimon.exe").is_file() || parent.join("yiterm.exe").is_file())
+            parent.join("tenimon.exe").is_file()
                 || (parent
                     .file_name()
                     .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case("bin"))
                     && parent
                         .parent()
-                        .is_some_and(|root| {
-                            root.join("tenimon.exe").is_file() || root.join("yiterm.exe").is_file()
-                        }))
+                        .is_some_and(|root| root.join("tenimon.exe").is_file()))
         })
 }
 
@@ -432,9 +425,7 @@ pub fn run_wrapper() -> Result<()> {
     command.args(args);
     // Wrapper variables must not propagate to remote sessions via SendEnv.
     command
-        .env_remove("YITERM_REAL_SSH")
         .env_remove("TENIMON_REAL_SSH")
-        .env_remove("YITERM_SSH_DIRECTORY")
         .env_remove("TENIMON_SSH_DIRECTORY");
     let status = command.status()?;
     std::process::exit(status.code().unwrap_or(1));

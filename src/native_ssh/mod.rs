@@ -74,9 +74,7 @@ pub async fn connect_via_proxycommand(
         // A nested `ssh -W` in the ProxyCommand may resolve to this app's own
         // ssh shim; TENIMON_* env is inherited, so that call simply defers to
         // the real OpenSSH instead of recursing into the frontend.
-        .env_remove("YITERM_REAL_SSH")
         .env_remove("TENIMON_REAL_SSH")
-        .env_remove("YITERM_SSH_DIRECTORY")
         .env_remove("TENIMON_SSH_DIRECTORY")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -110,9 +108,7 @@ pub(crate) async fn connect_proxyjump(
     }
     command
         .args(proxyjump_args(&config.host, config.port, proxy_jump))
-        .env_remove("YITERM_REAL_SSH")
         .env_remove("TENIMON_REAL_SSH")
-        .env_remove("YITERM_SSH_DIRECTORY")
         .env_remove("TENIMON_SSH_DIRECTORY")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

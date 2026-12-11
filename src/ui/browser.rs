@@ -422,7 +422,7 @@ impl BrowserPage {
         window: &mut Window,
         cx: &mut ViewContext<Self>,
     ) -> Self {
-        let is_vnc = initial_url == "yiterm:vnc";
+        let is_vnc = initial_url == "tenimon:vnc";
         let bridge_result = is_vnc.then(|| tenimon::vnc::VncBridge::start(tunnel.port()));
         let (vnc, bridge_error) = match bridge_result {
             Some(Ok(bridge)) => (Some(Rc::new(bridge)), None),

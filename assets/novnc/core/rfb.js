@@ -144,7 +144,7 @@ export default class RFB extends EventTargetMixin {
 
         this._fbWidth = 0;
         this._fbHeight = 0;
-        // YiTerm: local monitor selection; never changes the remote desktop.
+        // Tenimon: local monitor selection; never changes the remote desktop.
         this._displayRegion = null;
         this._screens = [];
 

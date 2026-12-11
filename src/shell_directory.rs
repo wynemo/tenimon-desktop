@@ -40,7 +40,7 @@ pub struct Reports {
 impl Reports {
     pub fn new(token: Option<String>) -> Self {
         Self {
-            tag: token.map(|t| format!("yiterm-cwd={t}")),
+            tag: token.map(|t| format!("tenimon-cwd={t}")),
             state: State::Ground,
             body: Vec::new(),
         }

@@ -65,7 +65,7 @@ pub(super) fn monitor(
 async fn probe(handle: &client::Handle<Handler>, port: u16) -> Result<bool> {
     // Associate Herdr with this UDP server, not another login by the same user.
     let command = format!(
-        "lsof -nP -a -c mosh-server -iUDP:{port} -Fpn 2>/dev/null; printf '\\n__YITERM_PROCESS_LIST__\\n'; ps -Ao pid= -o ppid= -o pgid= -o tpgid= -o comm= 2>/dev/null"
+        "lsof -nP -a -c mosh-server -iUDP:{port} -Fpn 2>/dev/null; printf '\\n__TENIMON_PROCESS_LIST__\\n'; ps -Ao pid= -o ppid= -o pgid= -o tpgid= -o comm= 2>/dev/null"
     );
     let mut channel = handle.channel_open_session().await?;
     channel.exec(true, command).await?;
@@ -88,7 +88,7 @@ async fn probe(handle: &client::Handle<Handler>, port: u16) -> Result<bool> {
 }
 
 fn has_foreground_herdr(output: &str) -> bool {
-    let Some((servers, processes)) = output.split_once("\n__YITERM_PROCESS_LIST__\n") else {
+    let Some((servers, processes)) = output.split_once("\n__TENIMON_PROCESS_LIST__\n") else {
         return false;
     };
     let servers: BTreeSet<u32> = servers

@@ -30,7 +30,7 @@ pub async fn bootstrap(
     tokio::time::timeout(Duration::from_secs(30), async {
         let mut channel = handle.channel_open_session().await?;
         channel
-            .exec(true, "printf 'YITERM_MOSH_PEER %s\\n' \"$SSH_CONNECTION\"; mosh-server new -s -c 256 -l LANG=C.UTF-8")
+            .exec(true, "printf 'TENIMON_MOSH_PEER %s\\n' \"$SSH_CONNECTION\"; mosh-server new -s -c 256 -l LANG=C.UTF-8")
             .await?;
         let mut output = zeroize::Zeroizing::new(Vec::new());
         let mut status = None;
@@ -55,7 +55,7 @@ pub async fn bootstrap(
         );
         let text = std::str::from_utf8(&output).context("Invalid Mosh bootstrap response")?;
         let server_ip = text.lines().find_map(|line| {
-            line.strip_prefix("YITERM_MOSH_PEER ")?.split_whitespace()
+            line.strip_prefix("TENIMON_MOSH_PEER ")?.split_whitespace()
                 .nth(2)?.parse::<IpAddr>().ok()
         });
         let mut endpoint = None;

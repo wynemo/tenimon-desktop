@@ -138,9 +138,7 @@ pub fn resolve(ssh: &Path, args: &[OsString]) -> Result<Config> {
     command
         .arg("-G")
         .args(args)
-        .env_remove("YITERM_REAL_SSH")
         .env_remove("TENIMON_REAL_SSH")
-        .env_remove("YITERM_SSH_DIRECTORY")
         .env_remove("TENIMON_SSH_DIRECTORY");
     // Config resolution can run Match exec; retain OpenSSH's own semantics.
     let output = command

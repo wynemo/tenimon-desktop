@@ -90,31 +90,8 @@ impl Drop for Logging {
     }
 }
 fn project_dirs() -> Result<directories::ProjectDirs> {
-    let current = directories::ProjectDirs::from("", "", "tenimon")
-        .context("Cannot locate user configuration directory")?;
-    let legacy = directories::ProjectDirs::from("", "", "yiterm")
-        .context("Cannot locate legacy configuration directory")?;
-    migrate_legacy_directory(current.config_dir().into(), legacy.config_dir().into())?;
-    migrate_legacy_directory(current.data_local_dir().into(), legacy.data_local_dir().into())?;
-    Ok(current)
-}
-
-/// Move an existing installation's data only when the new location is absent.
-pub fn migrate_legacy_directory(directory: PathBuf, legacy: PathBuf) -> Result<PathBuf> {
-    if !directory.try_exists()? && legacy.try_exists()? {
-        if let Some(parent) = directory.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        if let Err(error) = std::fs::rename(&legacy, &directory) {
-            // Another application process may have completed the same migration.
-            if !directory.try_exists()? || legacy.try_exists()? {
-                return Err(error).with_context(|| {
-                    format!("Cannot migrate {} to {}", legacy.display(), directory.display())
-                });
-            }
-        }
-    }
-    Ok(directory)
+    directories::ProjectDirs::from("", "", "tenimon")
+        .context("Cannot locate user configuration directory")
 }
 
 pub fn data_directory() -> Result<PathBuf> {
@@ -125,10 +102,7 @@ pub fn data_directory() -> Result<PathBuf> {
 pub fn browser_directory() -> Result<PathBuf> {
     let base = directories::BaseDirs::new()
         .context("Cannot locate local browser data directory")?;
-    migrate_legacy_directory(
-        base.data_local_dir().join("tenimon/browser"),
-        base.data_local_dir().join("yiterm/browser"),
-    )
+    Ok(base.data_local_dir().join("tenimon/browser"))
 }
 pub fn config_path() -> Result<PathBuf> {
     Ok(project_dirs()?.config_dir().join("config.toml"))
@@ -137,18 +111,12 @@ pub fn default_directory() -> Result<PathBuf> {
     #[cfg(target_os = "macos")]
     {
         let base = directories::BaseDirs::new().context("Cannot locate home directory")?;
-        migrate_legacy_directory(
-            base.home_dir().join("Library/Logs/tenimon"),
-            base.home_dir().join("Library/Logs/yiterm"),
-        )
+        Ok(base.home_dir().join("Library/Logs/tenimon"))
     }
     #[cfg(windows)]
     {
         let base = directories::BaseDirs::new().context("Cannot locate local data directory")?;
-        migrate_legacy_directory(
-            base.data_local_dir().join("tenimon/logs"),
-            base.data_local_dir().join("yiterm/logs"),
-        )
+        Ok(base.data_local_dir().join("tenimon/logs"))
     }
     #[cfg(all(not(target_os = "macos"), not(windows)))]
     {
@@ -184,8 +152,7 @@ pub fn current_log_path(directory: &Path) -> PathBuf {
 
 pub fn init(path: Option<&Path>, override_filter: Option<&str>) -> Result<Logging> {
     let default_path = config_path()?;
-    let mut config = load(path.unwrap_or(&default_path), path.is_some())?;
-    config.filter = config.filter.replace("yiterm", "tenimon");
+    let config = load(path.unwrap_or(&default_path), path.is_some())?;
     if config.rotation != "daily" {
         bail!("logging.rotation must be daily");
     }

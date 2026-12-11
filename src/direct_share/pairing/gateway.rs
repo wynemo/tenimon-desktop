@@ -23,7 +23,7 @@ async fn upstream(
     let socket = TcpStream::connect(address).await?;
     socket.set_nodelay(true)?;
     let stream = tokio_rustls::TlsConnector::from(Arc::new(config))
-        .connect(ServerName::try_from("yiterm-direct.invalid")?, socket)
+        .connect(ServerName::try_from("tenimon-direct.invalid")?, socket)
         .await?;
     ensure!(
         stream.get_ref().1.alpn_protocol()

@@ -3302,7 +3302,7 @@ impl Render for TerminalUi {
                         cx,
                         |this, window, cx| {
                             this.menu = None;
-                            this.open_ssh_browser("yiterm:vnc".into(), window, cx);
+                            this.open_ssh_browser("tenimon:vnc".into(), window, cx);
                         },
                     ));
                 }
@@ -3981,7 +3981,7 @@ impl TerminalUi {
                         if !this.app.tabs.iter().any(|tab| tab.id == tab_id) {
                             return true;
                         }
-                        if initial_url != "yiterm:vnc" {
+                        if initial_url != "tenimon:vnc" {
                             this.close_other_web_browsers(tab_id, cx);
                         }
                         let background = this.app.tabs[this.app.active].id != tab_id;
