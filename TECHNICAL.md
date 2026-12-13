@@ -441,6 +441,7 @@ blinking = true
 
 ```toml
 [appearance]
+language = "en" # 界面语言，en（默认）或 zh-CN。在设置 → 外观中切换后立即生效并自动保存。
 theme = "dark" # 或 "light"
 show_status_bar = true # 显示底部状态栏
 ```

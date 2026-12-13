@@ -374,10 +374,10 @@ impl TerminalUi {
             match self.app.git.selected.as_ref().unwrap().section {
                 crate::git::Section::Staged => "Staged changes",
                 crate::git::Section::Conflicted => "Conflicts",
-                _ => "Changes",
+                _ => tr("Changes"),
             }
         } else {
-            "File preview"
+            tr("File preview")
         };
         let mut panel = div()
             .id("code-viewer")
@@ -581,7 +581,7 @@ impl TerminalUi {
             }
             panel = panel.child(body);
         } else {
-            panel = panel.child(div().p(px(20.)).child("Loading…"));
+            panel = panel.child(div().p(px(20.)).child(tr("Loading…")));
         }
         panel
             .when_some(notice, |d, notice| {

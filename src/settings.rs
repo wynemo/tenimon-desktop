@@ -54,7 +54,7 @@ fn save_values(
     font: Option<&FontSettings>,
     browser: Option<BrowserSettings>,
     shell: Option<&ShellSettings>,
-    show_status_bar: Option<bool>,
+    status_and_language: Option<(bool, Language)>,
     sharing: Option<SharingSettings>,
 ) -> Result<()> {
     let mut value = match std::fs::read_to_string(path) {
@@ -68,7 +68,7 @@ fn save_values(
         .as_table_mut()
         .context("Expected configuration table")?
         .insert("cursor".into(), toml::Value::try_from(cursor)?);
-    if theme.is_some() || show_status_bar.is_some() {
+    if theme.is_some() || status_and_language.is_some() {
         let mut appearance = value
             .get("appearance")
             .cloned()
@@ -78,7 +78,8 @@ fn save_values(
         if let Some(theme) = theme {
             appearance.theme = theme;
         }
-        if let Some(visible) = show_status_bar {
+        if let Some((visible, language)) = status_and_language {
+            appearance.language = language;
             appearance.show_status_bar = visible;
         }
         value
@@ -126,16 +127,31 @@ fn save_values(
     Ok(())
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Language {
+    #[default]
+    #[serde(rename = "en")]
+    English,
+    #[serde(rename = "zh-CN")]
+    Chinese,
+}
+
+pub fn load_language(path: &Path) -> Result<Language> {
+    Ok(load_appearance(path)?.language)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct AppearanceSettings {
     theme: crate::theme::ThemeMode,
+    language: Language,
     show_status_bar: bool,
 }
 impl Default for AppearanceSettings {
     fn default() -> Self {
         Self {
             theme: Default::default(),
+            language: Language::default(),
             show_status_bar: true,
         }
     }
@@ -449,6 +465,7 @@ pub fn save_terminal_preferences(
     shell: &ShellSettings,
     show_status_bar: bool,
     sharing: SharingSettings,
+    language: Language,
 ) -> Result<()> {
     save_values(
         path,
@@ -457,7 +474,7 @@ pub fn save_terminal_preferences(
         Some(font),
         Some(browser),
         Some(shell),
-        Some(show_status_bar),
+        Some((show_status_bar, language)),
         Some(sharing),
     )
 }

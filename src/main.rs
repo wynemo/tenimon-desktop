@@ -3,6 +3,9 @@ mod direct_share;
 mod files;
 mod git;
 mod kitty;
+mod i18n;
+use i18n::{language, set_language, tr};
+use tenimon::settings::Language;
 #[cfg(not(target_os = "linux"))]
 mod profiling;
 #[cfg(target_os = "linux")]
@@ -1206,6 +1209,7 @@ impl TerminalApp {
             .clone()
             .map(Ok)
             .unwrap_or_else(logging::config_path)?;
+        set_language(settings::load_language(&path)?);
         let shell_settings = settings::load_shell(&path)?;
         let session =
             TerminalSession::new(&args, logging.warning.as_deref(), None, &shell_settings)?;

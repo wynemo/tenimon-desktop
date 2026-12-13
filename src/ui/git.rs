@@ -14,7 +14,7 @@ impl TerminalUi {
             .border_color(theme.border());
         for (id, label, mode) in [
             ("sidebar-git", "Git", settings::FilesPanelMode::Git),
-            ("sidebar-files", "Files", settings::FilesPanelMode::Files),
+            ("sidebar-files", tr("Files"), settings::FilesPanelMode::Files),
         ] {
             tabs = tabs.child(
                 div()
@@ -190,8 +190,8 @@ impl TerminalUi {
             &title,
             Some(detail),
             &[
-                gpui::PromptButton::cancel("Cancel"),
-                gpui::PromptButton::ok("Discard"),
+                gpui::PromptButton::cancel(tr("Cancel")),
+                gpui::PromptButton::ok(tr("Discard")),
             ],
             cx,
         );
@@ -285,7 +285,7 @@ impl TerminalUi {
             .flex_col()
             .border_t_1()
             .border_color(theme.border())
-            .child(div().px(px(6.)).py(px(4.)).child("Commits"));
+            .child(div().px(px(6.)).py(px(4.)).child(tr("Commits")));
         if let Some(error) = &snapshot.history_error {
             panel = panel.child(
                 div()
@@ -469,7 +469,7 @@ impl TerminalUi {
                         .flex_1()
                         .min_h_0()
                         .p(px(6.))
-                        .child("Working tree clean"),
+                        .child(tr("Working tree clean")),
                 );
             } else {
                 let list = gpui::uniform_list(
@@ -486,9 +486,9 @@ impl TerminalUi {
                                     ListRow::Header(section, count) => {
                                         let section = *section;
                                         let label = if section == Section::Staged {
-                                            "Unstage all"
+                                            tr("Unstage all")
                                         } else {
-                                            "Stage all"
+                                            tr("Stage all")
                                         };
                                         div()
                                             .id(("git-section", index))
@@ -503,7 +503,7 @@ impl TerminalUi {
                                             .text_color(theme.palette(8))
                                             .child(div().flex_1().min_w_0().truncate().child(
                                                 if section == Section::Unstaged {
-                                                    "Changes"
+                                                    tr("Changes")
                                                 } else {
                                                     section.label()
                                                 },
@@ -617,7 +617,7 @@ impl TerminalUi {
                                             .child(this.git_row_button(
                                                 ("git-row-diff", index),
                                                 IconName::File,
-                                                "View diff",
+                                                tr("View diff"),
                                                 true,
                                                 cx,
                                                 move |this, _, cx| {
@@ -630,7 +630,7 @@ impl TerminalUi {
                                             .child(this.git_row_button(
                                                 ("git-row-discard", index),
                                                 IconName::Undo2,
-                                                "Discard changes",
+                                                tr("Discard changes"),
                                                 this.app.git.can_act()
                                                     && matches!(
                                                         section,
@@ -653,9 +653,9 @@ impl TerminalUi {
                                                     IconName::Plus
                                                 },
                                                 if section == Section::Staged {
-                                                    "Unstage"
+                                                    tr("Unstage")
                                                 } else {
-                                                    "Stage"
+                                                    tr("Stage")
                                                 },
                                                 this.app.git.can_act()
                                                     && section != Section::Conflicted,

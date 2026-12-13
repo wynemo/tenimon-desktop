@@ -320,7 +320,7 @@ impl Render for BrowserUi {
                         Button::new(("browser-tab", *id))
                             .small()
                             .label(if address == "about:blank" {
-                                "New Tab".to_owned()
+                                tr("New Tab").to_owned()
                             } else {
                                 let mut caption: String = address.chars().take(28).collect();
                                 if address.chars().count() > 28 {
@@ -373,9 +373,9 @@ impl Render for BrowserUi {
                         Button::new("browser-maximize")
                             .small()
                             .label(if self.maximized {
-                                "Restore"
+                                tr("Restore")
                             } else {
-                                "Maximize"
+                                tr("Maximize")
                             })
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.maximized = !this.maximized;
@@ -385,7 +385,7 @@ impl Render for BrowserUi {
                     .child(
                         Button::new("browser-close")
                             .small()
-                            .label("Close")
+                            .label(tr("Close"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.visible = false;
                                 cx.emit(CloseBrowser);
@@ -1035,19 +1035,19 @@ impl Render for BrowserPage {
                         .bg(rgb(0xE8EAED))
                         .child(
                             Button::new("browser-back")
-                                .label("Back")
+                                .label(tr("Back"))
                                 .small()
                                 .on_click(cx.listener(|this, _, _, _| this.go_back())),
                         )
                         .child(
                             Button::new("browser-forward")
-                                .label("Forward")
+                                .label(tr("Forward"))
                                 .small()
                                 .on_click(cx.listener(|this, _, _, _| this.go_forward())),
                         )
                         .child(
                             Button::new("browser-reload")
-                                .label("Reload")
+                                .label(tr("Reload"))
                                 .small()
                                 .on_click(cx.listener(|this, _, _, _| this.reload())),
                         )
@@ -1087,7 +1087,7 @@ impl Render for BrowserPage {
                         )
                         .child(
                             Button::new("browser-open-system")
-                                .label("Open in System Browser")
+                                .label(tr("Open in System Browser"))
                                 .small()
                                 .disabled(self.current_url().is_none())
                                 .on_click(cx.listener(|this, _, _, cx| {

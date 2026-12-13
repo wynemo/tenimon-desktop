@@ -38,7 +38,7 @@ fn terminal_tab(
     let close = ui
         .interact(close_hitbox, ui.id().with("close"), egui::Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text("Close tab");
+        .on_hover_text(tr("Close tab"));
     let painter = ui.painter();
     let hovered = body.hovered() || close.hovered();
     painter.rect_filled(
@@ -190,14 +190,14 @@ impl TerminalSession {
                     .selection_to_string()
                     .is_some_and(|s| !s.is_empty());
                 if ui
-                    .add_enabled(can_copy, egui::Button::new("Copy"))
+                    .add_enabled(can_copy, egui::Button::new(tr("Copy")))
                     .clicked()
                 {
                     self.copy_selection_egui(ctx);
                     ui.close();
                 }
                 if ui
-                    .add_enabled(!self.paste_busy, egui::Button::new("Paste"))
+                    .add_enabled(!self.paste_busy, egui::Button::new(tr("Paste")))
                     .clicked()
                 {
                     self.paste();
@@ -1031,7 +1031,7 @@ impl eframe::App for TerminalApp {
         let mut share_started = false;
         egui::TopBottomPanel::top("menu").show(ctx, |ui| {
             egui::MenuBar::new().ui(ui, |ui| {
-                if ui.button("Settings").clicked() {
+                if ui.button(tr("Settings")).clicked() {
                     self.settings_open = true;
                     ctx.data_mut(|data| {
                         data.insert_temp(
@@ -1044,35 +1044,35 @@ impl eframe::App for TerminalApp {
                         data.remove::<ShellFilePicker>(egui::Id::new("shell-file-picker"));
                     });
                 }
-                ui.menu_button("Pane", |ui| {
+                ui.menu_button(tr("Pane"), |ui| {
                     if ui
-                        .add(egui::Button::new("Split Right").shortcut_text("Ctrl+Shift+O"))
+                        .add(egui::Button::new(tr("Split Right")).shortcut_text("Ctrl+Shift+O"))
                         .clicked()
                     {
                         split = Some(SplitDirection::Right);
                         ui.close();
                     }
                     if ui
-                        .add(egui::Button::new("Split Down").shortcut_text("Ctrl+Shift+E"))
+                        .add(egui::Button::new(tr("Split Down")).shortcut_text("Ctrl+Shift+E"))
                         .clicked()
                     {
                         split = Some(SplitDirection::Down);
                         ui.close();
                     }
-                    if ui.button("Close Pane").clicked() {
+                    if ui.button(tr("Close Pane")).clicked() {
                         close_pane = true;
                         ui.close();
                     }
                     if self.tabs[self.active].focused().is_direct_share()
-                        && ui.button("Reconnect").clicked()
+                        && ui.button(tr("Reconnect")).clicked()
                     {
                         self.reconnect_share();
                         ui.close();
                         ctx.request_repaint();
                     }
                 });
-                ui.menu_button("Tools", |ui| {
-                    if ui.button("Connect to Tenimon…").clicked() {
+                ui.menu_button(tr("Tools"), |ui| {
+                    if ui.button(tr("Connect to Tenimon…")).clicked() {
                         self.share_host_dialog = false;
                         self.begin_connect_share();
                         share_started = true;
@@ -1084,27 +1084,27 @@ impl eframe::App for TerminalApp {
                     }
                     if let Some(host) = &self.share_host {
                         if ui
-                            .button(format!("Stop Tenimon Sharing ({})", host.address))
+                            .button(format!("{} ({})", tr("Stop Tenimon Sharing"), host.address))
                             .clicked()
                         {
                             self.share_host = None;
                             ui.close();
                         }
-                    } else if ui.button("Start Tenimon Sharing…").clicked() {
+                    } else if ui.button(tr("Start Tenimon Sharing…")).clicked() {
                         self.share_host_dialog = true;
                         self.error = None;
                         self.share_address = Some("0.0.0.0:9443".into());
                         share_started = true;
                         ui.close();
                     }
-                    if ui.button("Open Log File").clicked() {
+                    if ui.button(tr("Open Log File")).clicked() {
                         if let Err(error) = logging::open_current_file(&self.log_directory) {
                             self.error = Some(format!("{error:#}"));
                         }
                         ui.close();
                     }
                 });
-                if ui.button("About").clicked() {
+                if ui.button(tr("About")).clicked() {
                     self.about_open = true;
                     self.about_licenses = false;
                 }
@@ -1112,9 +1112,9 @@ impl eframe::App for TerminalApp {
                     let (rect, response) =
                         ui.allocate_exact_size(Vec2::splat(24.), egui::Sense::click());
                     let response = response.on_hover_text(if self.files_settings.visible {
-                        "Hide Git and Files"
+                        tr("Hide Git and Files")
                     } else {
-                        "Show Git and Files"
+                        tr("Show Git and Files")
                     });
                     if response.hovered() {
                         ui.painter()
@@ -1184,11 +1184,11 @@ impl eframe::App for TerminalApp {
                                     drop_target(ui, &target, session.id, before, x);
                                 }
                                 response.context_menu(|ui| {
-                                    if ui.button("Rename Tab…").clicked() {
+                                    if ui.button(tr("Rename Tab…")).clicked() {
                                         rename = Some(session.id);
                                         ui.close();
                                     }
-                                    if ui.button("Close Tab").clicked() {
+                                    if ui.button(tr("Close Tab")).clicked() {
                                         closed = Some(index);
                                         ui.close();
                                     }
@@ -1210,7 +1210,7 @@ impl eframe::App for TerminalApp {
                                     .frame(false),
                             )
                             .on_hover_cursor(egui::CursorIcon::PointingHand)
-                            .on_hover_text("New tab");
+                            .on_hover_text(tr("New tab"));
                         new = plus.clicked();
                         if let Some(last) = self.tabs.last() {
                             let mut trailing = gap.union(plus);
@@ -1277,6 +1277,7 @@ impl eframe::App for TerminalApp {
                 self.shell_settings.clone(),
                 self.show_status_bar,
                 self.sharing_settings,
+                language(),
             );
             let close = show_settings(
                 ctx,
@@ -1309,6 +1310,7 @@ impl eframe::App for TerminalApp {
                     self.shell_settings.clone(),
                     self.show_status_bar,
                     self.sharing_settings,
+                    language(),
                 )
             {
                 if before.2.ui_family != self.font_settings.ui_family
@@ -1336,6 +1338,7 @@ impl eframe::App for TerminalApp {
                             &self.shell_settings,
                             self.show_status_bar,
                             self.sharing_settings,
+                            language(),
                         )
                     });
                 if let Err(error) = result {
@@ -1368,16 +1371,16 @@ impl eframe::App for TerminalApp {
         if let Some(address) = &mut self.share_address {
             let hosting = self.share_host_dialog;
             let title = if hosting {
-                "Start Tenimon Sharing"
+                tr("Start Tenimon Sharing")
             } else {
-                "Connect to Tenimon"
+                tr("Connect to Tenimon")
             };
             let modal = egui::Modal::new(egui::Id::new(title)).show(ctx, |ui| {
                 ui.set_width(if hosting { 400.0 } else { 650.0 });
                 ui.spacing_mut().item_spacing = egui::vec2(10.0, 10.0);
                 ui.heading(title);
-                ui.label(if hosting { "Share your desktop with another device." }
-                    else { "Choose a saved connection or create a new one." });
+                ui.label(if hosting { tr("Share your desktop with another device.") }
+                    else { tr("Choose a saved connection or create a new one.") });
                 ui.separator();
                 let mut enter = false;
                 ui.horizontal_top(|ui| {
@@ -1385,18 +1388,18 @@ impl eframe::App for TerminalApp {
                         ui.vertical(|ui| {
                             ui.set_width(190.0);
                             ui.horizontal(|ui| {
-                                ui.strong("Saved connections");
-                                new_share = ui.small_button("New").clicked();
+                                ui.strong(tr("Saved connections"));
+                                new_share = ui.small_button(tr("New")).clicked();
                             });
                             egui::ScrollArea::vertical().id_salt("saved-share-connections")
                                 .max_height(320.0).show(ui, |ui| {
                                     if self.share_recent.is_empty() {
-                                        ui.weak("Save a connection to keep its address and proxy together.");
+                                        ui.weak(tr("Save a connection to keep its address and proxy together."));
                                     }
                                     for (index, profile) in self.share_recent.iter().enumerate() {
-                                        let route = if direct_share::pairing::viewer::is_paired(&profile.address) { "Encrypted Tailcat".to_owned() } else if profile.proxy.address.is_empty() { "Direct connection".to_owned() }
+                                        let route = if direct_share::pairing::viewer::is_paired(&profile.address) { "Encrypted Tailcat".to_owned() } else if profile.proxy.address.is_empty() { tr("Direct connection").to_owned() }
                                             else { format!("SOCKS5 · {}", profile.proxy.address) };
-                                        let text = format!("{}\n{}\n{}", profile.name, if direct_share::pairing::viewer::is_paired(&profile.address) { "Paired Server" } else { &profile.address }, route);
+                                        let text = format!("{}\n{}\n{}", profile.name, if direct_share::pairing::viewer::is_paired(&profile.address) { tr("Paired Server") } else { &profile.address }, route);
                                         if ui.add_sized([190.0, 70.0], egui::Button::new(text)
                                             .selected(self.share_selected.as_ref() == Some(&profile.id))).clicked() {
                                             select_share = Some(index);
@@ -1409,15 +1412,15 @@ impl eframe::App for TerminalApp {
                     ui.vertical(|ui| {
                         ui.set_width(if hosting { 400.0 } else { 430.0 });
                         if !hosting {
-                            ui.label("Connection name");
+                            ui.label(tr("Connection name"));
                             ui.add(egui::TextEdit::singleline(&mut self.share_name)
                                 .hint_text("e.g. Office desktop").desired_width(f32::INFINITY));
                             if let Some(summary) = self.share_selected.as_ref().and_then(|id| self.share_recent.iter().find(|p| &p.id == id)).and_then(|p| p.peer_summary.as_ref()) { ui.weak(summary); }
                         }
-                        ui.label(if hosting { "Listen address" } else { "Server address" });
+                        ui.label(if hosting { tr("Listen address") } else { tr("Server address") });
                         let paired = direct_share::pairing::viewer::is_paired(address);
                         if paired {
-                            ui.weak("Paired Server · connection details stored securely");
+                            ui.weak(tr("Paired Server · connection details stored securely"));
                         } else {
                             let input = ui.add(egui::TextEdit::singleline(address)
                                 .hint_text(if hosting { "0.0.0.0:9443" } else { "HOST:PORT or Tenimon invitation link" })
@@ -1426,20 +1429,20 @@ impl eframe::App for TerminalApp {
                             enter = input.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
                         }
                         if !hosting {
-                            ui.checkbox(&mut self.share_virtual_display, "Mac virtual display");
+                            ui.checkbox(&mut self.share_virtual_display, tr("Mac virtual display"));
                             ui.add_space(4.0);
                             if !paired { egui::Frame::group(ui.style()).inner_margin(14.0).show(ui, |ui| {
-                                ui.strong("SOCKS5 proxy");
-                                ui.weak("Leave the proxy address empty for a direct connection.");
+                                ui.strong(tr("SOCKS5 proxy"));
+                                ui.weak(tr("Leave the proxy address empty for a direct connection."));
                                 ui.add(egui::TextEdit::singleline(&mut self.share_proxy.address)
                                     .hint_text("127.0.0.1:1080 or socks5://host:port").desired_width(f32::INFINITY));
-                                ui.label("Username");
+                                ui.label(tr("Username"));
                                 ui.add(egui::TextEdit::singleline(&mut self.share_proxy.username)
                                     .hint_text("Optional").desired_width(f32::INFINITY));
-                                ui.label("Password");
+                                ui.label(tr("Password"));
                                 ui.add(egui::TextEdit::singleline(&mut self.share_proxy.password)
                                     .password(true).hint_text("Optional").desired_width(f32::INFINITY));
-                                ui.weak("Password is kept for this app session only.");
+                                ui.weak(tr("Password is kept for this app session only."));
                             }); }
                         }
                     });
@@ -1450,21 +1453,21 @@ impl eframe::App for TerminalApp {
                 ui.separator();
                 ui.horizontal(|ui| {
                     if !hosting {
-                        delete_share = ui.add_enabled(self.share_selected.is_some(), egui::Button::new("Delete")).clicked();
-                        save_share = ui.button("Save").clicked();
+                        delete_share = ui.add_enabled(self.share_selected.is_some(), egui::Button::new(tr("Delete"))).clicked();
+                        save_share = ui.button(tr("Save")).clicked();
                     }
                     let submit = if hosting {
-                        let control = ui.button("Allow Control").clicked();
-                        let view_only = ui.button("View Only").clicked() || enter;
+                        let control = ui.button(tr("Allow Control")).clicked();
+                        let view_only = ui.button(tr("View Only")).clicked() || enter;
                         if control || view_only {
                             Some(!control)
                         } else {
                             None
                         }
                     } else {
-                        (ui.button("Connect").clicked() || enter).then_some(true)
+                        (ui.button(tr("Connect")).clicked() || enter).then_some(true)
                     };
-                    (submit, ui.button("Cancel").clicked())
+                    (submit, ui.button(tr("Cancel")).clicked())
                 })
                 .inner
             });
@@ -1531,7 +1534,7 @@ impl eframe::App for TerminalApp {
                             ui.add_space(4.0);
                             ui.label("Scan with Tenimon, or paste the link in Server address.");
                             ui.label(format!("30 分钟内有效 · {:02}:{:02} remaining", host.pairing.remaining()/60, host.pairing.remaining()%60));
-                            if ui.button(if host.pairing.copied() { "Copied" } else { "Copy connection link" }).clicked() {
+                            if ui.button(if host.pairing.copied() { tr("Copied") } else { tr("Copy connection link") }).clicked() {
                                 ctx.copy_text(code.url.clone());
                                 host.pairing.mark_copied();
                             }
@@ -1545,7 +1548,7 @@ impl eframe::App for TerminalApp {
                             for device in devices {
                                 ui.push_id(device.id.clone(), |ui| {
                                     ui.group(|ui| {
-                                        ui.label(format!("{} · {}", device.name, if device.connected { "Connected" } else { "Offline" }));
+                                        ui.label(format!("{} · {}", device.name, if device.connected { tr("Connected") } else { tr("Offline") }));
                                         ui.small(format!("{} · Tenimon {}", device.os, device.version));
                                         ui.small(format!("Joined {}", direct_share::pairing::timestamp(device.joined)));
                                         ui.small(format!("Last connected {}", direct_share::pairing::timestamp(device.last_seen)));
@@ -1557,11 +1560,11 @@ impl eframe::App for TerminalApp {
                                         if ui.button("Save note").clicked() { action = Some(direct_share::pairing::DeviceAction::Note(note)); }
                                         let mut view = device.view;
                                         let mut control = device.control;
-                                        if ui.checkbox(&mut view, "Allow viewing").changed() { action = Some(direct_share::pairing::DeviceAction::View(view)); }
-                                        if ui.checkbox(&mut control, "Allow control and clipboard").changed() { action = Some(direct_share::pairing::DeviceAction::Control(control)); }
+                                        if ui.checkbox(&mut view, tr("Allow viewing")).changed() { action = Some(direct_share::pairing::DeviceAction::View(view)); }
+                                        if ui.checkbox(&mut control, tr("Allow control and clipboard")).changed() { action = Some(direct_share::pairing::DeviceAction::Control(control)); }
                                         ui.horizontal(|ui| {
-                                            if ui.add_enabled(device.connected, egui::Button::new("Disconnect")).clicked() { action = Some(direct_share::pairing::DeviceAction::Disconnect); }
-                                            if ui.button("Remove").clicked() { action = Some(direct_share::pairing::DeviceAction::Remove); }
+                                            if ui.add_enabled(device.connected, egui::Button::new(tr("Disconnect"))).clicked() { action = Some(direct_share::pairing::DeviceAction::Disconnect); }
+                                            if ui.button(tr("Remove")).clicked() { action = Some(direct_share::pairing::DeviceAction::Remove); }
                                         });
                                         if let Some(action) = action {
                                             if let Err(error) = host.pairing.manage(&device.id, action) { self.error = Some(format!("Cannot update device: {error:#}")); }
@@ -1576,9 +1579,9 @@ impl eframe::App for TerminalApp {
                     ui.add_space(8.0);
                     ui.separator();
                     ui.horizontal(|ui| {
-                        if ui.add_enabled(self.sharing_settings.use_tailcat, egui::Button::new("New code")).clicked() { host.pairing.regenerate(); }
-                        stop = ui.button("Stop sharing").clicked();
-                        if ui.button("Done").clicked() { host.pairing_visible = false; }
+                        if ui.add_enabled(self.sharing_settings.use_tailcat, egui::Button::new(tr("New code"))).clicked() { host.pairing.regenerate(); }
+                        stop = ui.button(tr("Stop sharing")).clicked();
+                        if ui.button(tr("Done")).clicked() { host.pairing_visible = false; }
                     });
                 });
                 if !open { host.pairing_visible = false; }
@@ -1588,7 +1591,7 @@ impl eframe::App for TerminalApp {
         if let Some((id, draft)) = &mut self.rename_tab {
             let modal = egui::Modal::new(egui::Id::new(("rename-tab", *id))).show(ctx, |ui| {
                 ui.set_width(320.0);
-                ui.heading("Rename Tab");
+                ui.heading(tr("Rename Tab"));
                 // Keep focus and cursor state independent of automatic widget IDs.
                 let input_id = ui.make_persistent_id("title");
                 if rename_started {
@@ -1599,11 +1602,11 @@ impl eframe::App for TerminalApp {
                         .id(input_id)
                         .desired_width(f32::INFINITY),
                 );
-                ui.label("Leave empty to restore the automatic title.");
+                ui.label(tr("Leave empty to restore the automatic title."));
                 let enter =
                     ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::Enter));
                 let (save, cancel) = ui
-                    .horizontal(|ui| (ui.button("Save").clicked(), ui.button("Cancel").clicked()))
+                    .horizontal(|ui| (ui.button(tr("Save")).clicked(), ui.button(tr("Cancel")).clicked()))
                     .inner;
                 (save || enter, cancel)
             });
@@ -1617,7 +1620,7 @@ impl eframe::App for TerminalApp {
             egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
                 let session = self.tabs[self.active].focused_mut();
                 ui.horizontal(|ui| {
-                    if ui.button("Paste").clicked() {
+                    if ui.button(tr("Paste")).clicked() {
                         session.paste();
                     }
                     ui.label(&session.status);
@@ -1737,7 +1740,7 @@ fn pick_shell_file(directory: &std::path::Path) -> Result<Option<String>> {
             command.args(["--file-selection", "--title=Select shell executable"]);
             command.arg(format!("--filename={}/", directory.display()));
         } else {
-            command.args(["--title", "Select shell executable", "--getopenfilename"]);
+            command.args(["--title", tr("Select shell executable"), "--getopenfilename"]);
             command.arg(directory);
         }
         let output = match command.output() {
@@ -1801,11 +1804,11 @@ fn show_shell_settings(ui: &mut egui::Ui, shell: &mut settings::ShellSettings) {
     settings_row(
         ui,
         "Shell",
-        "Shell for new terminals. --shell takes priority.",
+        tr("Shell for new terminals. --shell takes priority."),
         300.0,
         |ui| {
             let label = if shell.mode == settings::ShellMode::Default {
-                "Default"
+                tr("Default")
             } else {
                 &shell.program
             };
@@ -1824,14 +1827,14 @@ fn show_shell_settings(ui: &mut egui::Ui, shell: &mut settings::ShellSettings) {
                     ui.add(
                         egui::TextEdit::singleline(&mut search)
                             .id(egui::Id::new("shell-search-input"))
-                            .hint_text("Search shells…")
+                            .hint_text(tr("Search shells…"))
                             .desired_width(f32::INFINITY),
                     );
                     let query = search.to_lowercase();
                     ctx.data_mut(|data| data.insert_temp(search_id, search));
                     ui.separator();
                     if ui
-                        .selectable_label(shell.mode == settings::ShellMode::Default, "Default")
+                        .selectable_label(shell.mode == settings::ShellMode::Default, tr("Default"))
                         .clicked()
                     {
                         shell.mode = settings::ShellMode::Default;
@@ -1872,7 +1875,7 @@ fn show_shell_settings(ui: &mut egui::Ui, shell: &mut settings::ShellSettings) {
                                 }
                             }
                             if !found {
-                                ui.weak("No matching shells. Enter a path or use Browse…");
+                                ui.weak(tr("No matching shells. Enter a path or use Browse…"));
                             }
                         });
                 });
@@ -1881,7 +1884,7 @@ fn show_shell_settings(ui: &mut egui::Ui, shell: &mut settings::ShellSettings) {
                     .is_some_and(|picker| picker.pending)
             });
             if ui
-                .add_enabled(!pending, egui::Button::new("Browse…"))
+                .add_enabled(!pending, egui::Button::new(tr("Browse…")))
                 .clicked()
             {
                 let directory = std::path::Path::new(&shell.program)
@@ -1941,7 +1944,7 @@ fn show_shell_settings(ui: &mut egui::Ui, shell: &mut settings::ShellSettings) {
                 .unwrap_or_else(|| shell.program.clone())
         });
         let mut finished_editing = false;
-        settings_row(ui, "Program", "Executable name or path.", 300.0, |ui| {
+        settings_row(ui, tr("Program"), tr("Executable name or path."), 300.0, |ui| {
             let response = ui.add(
                 egui::TextEdit::singleline(&mut draft)
                     .id(egui::Id::new("shell-program-input"))
@@ -1952,9 +1955,9 @@ fn show_shell_settings(ui: &mut egui::Ui, shell: &mut settings::ShellSettings) {
         // Keep invalid intermediate input visible without overwriting the last
         // valid setting or sending save failures to the terminal behind the modal.
         if draft.trim().is_empty() {
-            ui.colored_label(Color32::RED, "Shell program cannot be empty");
+            ui.colored_label(Color32::RED, tr("Shell program cannot be empty"));
         } else if draft.contains('\0') {
-            ui.colored_label(Color32::RED, "Shell program contains a null character");
+            ui.colored_label(Color32::RED, tr("Shell program contains a null character"));
         } else if finished_editing {
             shell.program = draft.clone();
         }
@@ -1967,8 +1970,8 @@ fn show_shell_settings(ui: &mut egui::Ui, shell: &mut settings::ShellSettings) {
         });
         settings_row(
             ui,
-            "Arguments",
-            "Optional startup arguments. Quote Windows paths and values with spaces.",
+            tr("Arguments"),
+            tr("Optional startup arguments. Quote Windows paths and values with spaces."),
             300.0,
             |ui| {
                 ui.add(
@@ -1993,8 +1996,8 @@ fn show_shell_settings(ui: &mut egui::Ui, shell: &mut settings::ShellSettings) {
     });
     settings_row(
         ui,
-        "Environment Variables",
-        "One NAME=value per line. Applies to new local terminals. Values are literal.",
+        tr("Environment Variables"),
+        tr("One NAME=value per line. Applies to new local terminals. Values are literal."),
         300.0,
         |ui| {
             ui.add(
@@ -2023,12 +2026,28 @@ fn show_appearance_settings(
     families: &[String],
     show_status_bar: &mut bool,
 ) {
-    ui.checkbox(show_status_bar, "Show status bar");
+    ui.horizontal(|ui| {
+        ui.label(tr("Interface"));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            egui::Frame::group(ui.style()).inner_margin(2).show(ui, |ui| {
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    for (value, label) in i18n::LANGUAGES {
+                        if ui.selectable_label(language() == value, label).clicked() {
+                            set_language(value);
+                            ui.ctx().request_repaint();
+                        }
+                    }
+                });
+            });
+        });
+    });
+    ui.separator();
+    ui.checkbox(show_status_bar, tr("Show status bar"));
     ui.separator();
     settings_row(
         ui,
-        "UI Font",
-        "Font for menus, settings and other interface text.",
+        tr("UI Font"),
+        tr("Font for menus, settings and other interface text."),
         220.0,
         |ui| {
             font_picker(
@@ -2036,15 +2055,15 @@ fn show_appearance_settings(
                 "ui-font",
                 &mut font.ui_family,
                 families,
-                "Select UI font…",
+                tr("Select UI font…"),
             );
         },
     );
     ui.separator();
     settings_row(
         ui,
-        "UI Font Size",
-        "Interface text size in pixels, from 8 to 48.",
+        tr("UI Font Size"),
+        tr("Interface text size in pixels, from 8 to 48."),
         148.0,
         |ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
@@ -2078,19 +2097,19 @@ fn show_appearance_settings(
     ui.separator();
     settings_row(
         ui,
-        "Theme",
-        "Choose the window and terminal appearance.",
+        tr("Theme"),
+        tr("Choose the window and terminal appearance."),
         148.0,
         |ui| {
-            ui.selectable_value(theme, ThemeMode::Dark, "Dark");
-            ui.selectable_value(theme, ThemeMode::Light, "Light");
+            ui.selectable_value(theme, ThemeMode::Dark, tr("Dark"));
+            ui.selectable_value(theme, ThemeMode::Light, tr("Light"));
         },
     );
     ui.separator();
     settings_row(
         ui,
-        "Font Size",
-        "Terminal text size in pixels, from 8 to 48.",
+        tr("Font Size"),
+        tr("Terminal text size in pixels, from 8 to 48."),
         148.0,
         |ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
@@ -2124,18 +2143,18 @@ fn show_appearance_settings(
     ui.separator();
     settings_row(
         ui,
-        "Font Family",
-        "Use a monospace font to keep characters aligned.",
+        tr("Font Family"),
+        tr("Use a monospace font to keep characters aligned."),
         220.0,
         |ui| {
-            font_picker(ui, "primary", &mut font.family, families, "Select font…");
+            font_picker(ui, "primary", &mut font.family, families, tr("Select font…"));
         },
     );
     ui.separator();
     settings_row(
         ui,
-        "Fallbacks",
-        "Tried in order for characters the family lacks.",
+        tr("Fallbacks"),
+        tr("Tried in order for characters the family lacks."),
         280.0,
         |ui| {
             ui.vertical(|ui| {
@@ -2144,7 +2163,7 @@ fn show_appearance_settings(
                 let count = font.fallbacks.len();
                 for (index, family) in font.fallbacks.iter_mut().enumerate() {
                     ui.horizontal(|ui| {
-                        font_picker(ui, ("fallback", index), family, families, "Select font…");
+                        font_picker(ui, ("fallback", index), family, families, tr("Select font…"));
                         if ui.small_button("×").clicked() {
                             remove = Some(index);
                         }
@@ -2163,7 +2182,7 @@ fn show_appearance_settings(
                     font.fallbacks.swap(a, b);
                 }
                 let mut new = String::new();
-                font_picker(ui, "add-fallback", &mut new, families, "Add fallback font…");
+                font_picker(ui, "add-fallback", &mut new, families, tr("Add fallback font…"));
                 if !new.is_empty() {
                     font.fallbacks.push(new);
                 }
@@ -2173,13 +2192,13 @@ fn show_appearance_settings(
     ui.separator();
     settings_row(
         ui,
-        "CJK Font",
-        "Draws Chinese, Japanese and Korean characters.",
+        tr("CJK Font"),
+        tr("Draws Chinese, Japanese and Korean characters."),
         240.0,
         |ui| {
             ui.horizontal(|ui| {
                 let mut value = font.cjk_family.clone().unwrap_or_default();
-                font_picker(ui, "cjk", &mut value, families, "Automatic");
+                font_picker(ui, "cjk", &mut value, families, tr("Automatic"));
                 if ui.small_button("×").clicked() {
                     value.clear();
                 }
@@ -2206,17 +2225,17 @@ fn show_appearance_settings(
                             ui.add(egui::Label::new(preview).truncate());
                         });
     ui.add_space(24.0);
-    ui.weak("CURSOR");
+    ui.weak(tr("CURSOR"));
     settings_row(
         ui,
-        "Cursor Style",
-        "Choose the terminal cursor shape.",
+        tr("Cursor Style"),
+        tr("Choose the terminal cursor shape."),
         220.0,
         |ui| {
             for (shape, label) in [
-                (CursorShape::Block, "Block"),
-                (CursorShape::Underline, "Underline"),
-                (CursorShape::Beam, "Bar"),
+                (CursorShape::Block, tr("Block")),
+                (CursorShape::Underline, tr("Underline")),
+                (CursorShape::Beam, tr("Bar")),
             ] {
                 ui.selectable_value(&mut settings.shape, shape, label);
             }
@@ -2225,11 +2244,11 @@ fn show_appearance_settings(
     ui.separator();
     settings_row(
         ui,
-        "Cursor Blinking",
-        "Blink the cursor while the terminal is focused.",
+        tr("Cursor Blinking"),
+        tr("Blink the cursor while the terminal is focused."),
         70.0,
         |ui| {
-            ui.toggle_value(&mut settings.blinking, "Enabled");
+            ui.toggle_value(&mut settings.blinking, tr("Enabled"));
         },
     );
 }
@@ -2244,11 +2263,12 @@ fn settings_reset_button(
     show_status_bar: &mut bool,
     sharing: &mut settings::SharingSettings,
 ) {
-    if ui.button("Reset Defaults").clicked() {
+    if ui.button(tr("Reset Defaults")).clicked() {
         *settings = CursorSettings::default();
         *theme = ThemeMode::default();
         *font = settings::FontSettings::default();
         *shell = settings::ShellSettings::default();
+        set_language(Language::default());
         *show_status_bar = true;
         *sharing = settings::SharingSettings::default();
         ctx.data_mut(|data| {
@@ -2274,7 +2294,7 @@ fn show_settings(
     ctx.show_viewport_immediate(
         egui::ViewportId::from_hash_of("settings-window"),
         egui::ViewportBuilder::default()
-            .with_title("Settings")
+            .with_title(tr("Settings"))
             .with_inner_size([900.0, 640.0])
             .with_min_inner_size([760.0, 480.0]),
         |ctx, _| {
@@ -2296,7 +2316,7 @@ fn show_settings(
                         .text_styles
                         .insert(egui::TextStyle::Button, FontId::proportional(font.ui_size));
                     ui.spacing_mut().button_padding = Vec2::new(10.0, 8.0);
-                    for (value, label) in [(false, "Appearance"), (true, "Terminal")] {
+                    for (value, label) in [(false, tr("Appearance")), (true, tr("Terminal"))] {
                         let button = egui::Button::new(label).selected(terminal == value);
                         if ui.add_sized([ui.available_width(), 32.0], button).clicked() {
                             terminal = value;
@@ -2322,7 +2342,7 @@ fn show_settings(
                         ui.add_space(12.0);
                         ui.horizontal(|ui| {
                             ui.label(
-                                egui::RichText::new("Changes are saved automatically.")
+                                egui::RichText::new(tr("Changes are saved automatically."))
                                     .small()
                                     .weak(),
                             );
@@ -2344,7 +2364,7 @@ fn show_settings(
                         });
                     });
                     ui.label(
-                        egui::RichText::new(if terminal { "Terminal" } else { "Appearance" })
+                        egui::RichText::new(if terminal { tr("Terminal") } else { tr("Appearance") })
                             .strong(),
                     );
                     ui.add_space(12.0);
@@ -2359,8 +2379,8 @@ fn show_settings(
                         .show(ui, |ui| {
                             if terminal {
                                 show_shell_settings(ui, shell);
-                                settings_row(ui, "Use tenimon-tailcat", "Start Tailcat with new sharing services for Tenimon QR connections. IP connections remain available when off.", 70.0, |ui| {
-                                    ui.toggle_value(&mut sharing.use_tailcat, "Enabled");
+                                settings_row(ui, tr("Use tenimon-tailcat"), tr("Start Tailcat with new sharing services for Tenimon QR connections. IP connections remain available when off."), 70.0, |ui| {
+                                    ui.toggle_value(&mut sharing.use_tailcat, tr("Enabled"));
                                 });
                             } else {
                                 show_appearance_settings(
@@ -2411,7 +2431,7 @@ fn show_about(
             ui.add_space(12.0);
             ui.label(egui::RichText::new("Tenimon").size(28.0).strong());
             ui.add_space(8.0);
-            ui.label("A lightweight terminal for");
+            ui.label(tr("A lightweight terminal for"));
             ui.label("macOS, Windows and Linux.");
             ui.add_space(20.0);
             ui.label(format!("Version  {}", env!("CARGO_PKG_VERSION")));
@@ -2422,7 +2442,7 @@ fn show_about(
                     egui::Layout::left_to_right(egui::Align::Center)
                         .with_main_align(egui::Align::Center),
                     |ui| {
-                        ui.label("Commit");
+                        ui.label(tr("Commit"));
                         ui.hyperlink_to(
                             short,
                             format!("https://github.com/wynemo/tenimon-desktop/commit/{revision}"),
@@ -2430,7 +2450,7 @@ fn show_about(
                     },
                 );
             } else {
-                ui.weak("Local development build");
+                ui.weak(tr("Local development build"));
             }
             ui.add_space(20.0);
             ui.allocate_ui_with_layout(
@@ -2439,13 +2459,13 @@ fn show_about(
                     .with_main_align(egui::Align::Center),
                 |ui| {
                     ui.hyperlink_to(
-                        "Docs",
+                        tr("Docs"),
                         "https://github.com/wynemo/tenimon-desktop/blob/main/TECHNICAL.md",
                     );
                     ui.separator();
                     ui.hyperlink_to("GitHub", "https://github.com/wynemo/tenimon-desktop");
                     ui.separator();
-                    if ui.button("Licenses").clicked() {
+                    if ui.button(tr("Licenses")).clicked() {
                         *licenses = !*licenses;
                     }
                 },
@@ -2468,7 +2488,7 @@ fn show_about(
                 });
         }
         if let Some(url) = updater.state.notes_url() {
-            ui.hyperlink_to("Release Notes", url);
+            ui.hyperlink_to(tr("Release Notes"), url);
         }
         if *licenses {
             egui::ScrollArea::vertical()
@@ -2491,7 +2511,7 @@ fn show_about(
                     }
                 });
         }
-        ui.vertical_centered(|ui| ui.button("Close").clicked())
+        ui.vertical_centered(|ui| ui.button(tr("Close")).clicked())
             .inner
     })
 }
@@ -2981,7 +3001,7 @@ fn font_picker(
                     .ctx()
                     .data_mut(|data| data.get_temp::<String>(search_id).unwrap_or_default());
                 let changed = ui
-                    .add(egui::TextEdit::singleline(&mut search).hint_text("Search fonts…"))
+                    .add(egui::TextEdit::singleline(&mut search).hint_text(tr("Search fonts…")))
                     .changed();
                 let query = search.to_lowercase();
                 ui.ctx()
@@ -3203,7 +3223,7 @@ impl TerminalApp {
                             ui.spacing_mut().item_spacing.x = 2.;
                             for (mode, label) in [
                                 (settings::FilesPanelMode::Git, "Git"),
-                                (settings::FilesPanelMode::Files, "Files"),
+                                (settings::FilesPanelMode::Files, tr("Files")),
                             ] {
                                 let active = self.files_settings.mode == mode;
                                 let response = ui.add_sized(
@@ -3258,7 +3278,7 @@ impl TerminalApp {
                     state.back();
                 }
                 root.context_menu(|ui| {
-                    if ui.button("Refresh").clicked() {
+                    if ui.button(tr("Refresh")).clicked() {
                         state.refresh();
                         self.git.refresh();
                         ui.close();
@@ -3266,11 +3286,11 @@ impl TerminalApp {
                     if ui.checkbox(&mut state.hidden, "Dotfiles").changed() {
                         state.refresh();
                     }
-                    if ui.button("Copy Path").clicked() {
+                    if ui.button(tr("Copy Path")).clicked() {
                         ctx.copy_text(state.selected_path().to_string_lossy().into_owned());
                         ui.close();
                     }
-                    if ui.button("Open").clicked() {
+                    if ui.button(tr("Open")).clicked() {
                         state.open();
                         ui.close();
                     }
@@ -3420,19 +3440,19 @@ impl TerminalApp {
                     .add_enabled(
                         enabled,
                         egui::Button::new(if selected.section == git::Section::Staged {
-                            "Unstage"
+                            tr("Unstage")
                         } else {
-                            "Stage"
+                            tr("Stage")
                         }),
                     )
                     .clicked()
                 {
                     file_action = Some(selected.clone());
                 }
-                if ui.button("Back").clicked() {
+                if ui.button(tr("Back")).clicked() {
                     back = true;
                 }
-                if ui.button("Copy Path").clicked() {
+                if ui.button(tr("Copy Path")).clicked() {
                     if let Some(snapshot) = &self.git.snapshot {
                         ctx.copy_text(
                             snapshot
@@ -3489,7 +3509,7 @@ impl TerminalApp {
             }
         } else if let Some(snapshot) = &self.git.snapshot {
             if snapshot.rows.is_empty() {
-                ui.label("Working tree clean");
+                ui.label(tr("Working tree clean"));
             }
             let mut activate = None;
             egui::ScrollArea::vertical()
@@ -3516,9 +3536,9 @@ impl TerminalApp {
                                                 self.git.can_act(),
                                                 egui::Button::new(
                                                     if *section == git::Section::Staged {
-                                                        "Unstage all"
+                                                        tr("Unstage all")
                                                     } else {
-                                                        "Stage all"
+                                                        tr("Stage all")
                                                     },
                                                 ),
                                             )
@@ -3566,9 +3586,9 @@ impl TerminalApp {
                                                 self.git.can_act(),
                                                 egui::Button::new(
                                                     if change.section == git::Section::Staged {
-                                                        "Unstage"
+                                                        tr("Unstage")
                                                     } else {
-                                                        "Stage"
+                                                        tr("Stage")
                                                     },
                                                 ),
                                             )
@@ -3622,7 +3642,7 @@ impl TerminalApp {
             if self.git.selected.is_none() {
                 if let Some(snapshot) = &self.git.snapshot {
                     ui.separator();
-                    ui.label("Commits");
+                    ui.label(tr("Commits"));
                     if let Some(error) = &snapshot.history_error {
                         ui.colored_label(
                             self.theme.palette(1),

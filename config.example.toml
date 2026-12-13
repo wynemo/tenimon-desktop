@@ -13,6 +13,7 @@ shape = "block"
 blinking = true
 
 [appearance]
+language = "en" # en / zh-CN
 # dark / light
 theme = "dark"
 # Show the bottom bar with Paste and session status.

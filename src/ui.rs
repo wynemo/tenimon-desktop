@@ -120,8 +120,16 @@ fn tab_drop_target(
 struct ShellChoice(String);
 
 impl ShellChoice {
+    fn display_value(&self) -> &str {
+        match self.0.as_str() {
+            "Default" => tr("Default"),
+            "Program" => tr("Program"),
+            path => path,
+        }
+    }
+
     fn name(&self) -> SharedString {
-        self.0
+        self.display_value()
             .rsplit(['/', '\\'])
             .next()
             .unwrap_or(&self.0)
@@ -130,7 +138,7 @@ impl ShellChoice {
     }
 
     fn label(&self) -> impl IntoElement + use<> {
-        let path = self.0.clone();
+        let path = self.display_value().to_owned();
         div()
             .id("shell-choice-label")
             .w_full()
@@ -162,7 +170,7 @@ impl SelectItem for ShellChoice {
     }
 
     fn render(&self, window: &mut Window, _: &mut App) -> impl IntoElement {
-        let path = self.0.clone();
+        let path = self.display_value().to_owned();
         div()
             .id("shell-choice-row")
             .w((shell_menu_width(window) - px(32.)).max(px(1.)))
@@ -176,7 +184,7 @@ impl SelectItem for ShellChoice {
                     .truncate()
                     .child(self.name()),
             )
-            .when(self.name().as_ref() != self.0, |row| {
+            .when(self.name().as_ref() != self.display_value(), |row| {
                 row.child(
                     div()
                         .flex_1()
@@ -219,7 +227,6 @@ gpui::actions!(
 
 #[cfg(target_os = "macos")]
 fn install_native_menus(cx: &mut App) {
-    use gpui::{Menu as NativeMenu, MenuItem as Item};
     cx.on_action(|_: &Quit, cx| cx.quit());
     cx.bind_keys([
         gpui::KeyBinding::new("cmd-q", Quit, None),
@@ -227,47 +234,53 @@ fn install_native_menus(cx: &mut App) {
         gpui::KeyBinding::new("cmd-d", SplitRight, Some("Terminal")),
         gpui::KeyBinding::new("cmd-shift-d", SplitDown, Some("Terminal")),
     ]);
+    update_native_menus(cx);
+}
+
+#[cfg(target_os = "macos")]
+fn update_native_menus(cx: &mut App) {
+    use gpui::{Menu as NativeMenu, MenuItem as Item};
     cx.set_menus(vec![
         NativeMenu {
             disabled: false,
             name: "Tenimon".into(),
             items: vec![
-                Item::action("About Tenimon", ShowAbout),
+                Item::action(tr("About Tenimon"), ShowAbout),
                 Item::separator(),
-                Item::action("Settings…", OpenSettings),
+                Item::action(tr("Settings…"), OpenSettings),
                 Item::separator(),
-                Item::os_submenu("Services", gpui::SystemMenuType::Services),
+                Item::os_submenu(tr("Services"), gpui::SystemMenuType::Services),
                 Item::separator(),
-                Item::action("Quit Tenimon", Quit),
+                Item::action(tr("Quit Tenimon"), Quit),
             ],
         },
         NativeMenu {
             disabled: false,
-            name: "Pane".into(),
+            name: tr("Pane").into(),
             items: vec![
-                Item::action("Split Right", SplitRight),
-                Item::action("Split Down", SplitDown),
-                Item::action("Close Pane", ClosePane),
-                Item::action("Reconnect", Reconnect),
+                Item::action(tr("Split Right"), SplitRight),
+                Item::action(tr("Split Down"), SplitDown),
+                Item::action(tr("Close Pane"), ClosePane),
+                Item::action(tr("Reconnect"), Reconnect),
             ],
         },
         NativeMenu {
             disabled: false,
-            name: "Sharing".into(),
+            name: tr("Sharing").into(),
             items: vec![
-                Item::action("Connect to Tenimon…", ConnectShare),
+                Item::action(tr("Connect to Tenimon…"), ConnectShare),
                 Item::separator(),
-                Item::action("Start Tenimon Sharing…", StartSharing),
-                Item::action("Sharing QR Code…", ShowSharing),
-                Item::action("Stop Tenimon Sharing", StopSharing),
+                Item::action(tr("Start Tenimon Sharing…"), StartSharing),
+                Item::action(tr("Sharing QR Code…"), ShowSharing),
+                Item::action(tr("Stop Tenimon Sharing"), StopSharing),
                 Item::separator(),
-                Item::action("Paired Devices…", ShowPairedDevices),
+                Item::action(tr("Paired Devices…"), ShowPairedDevices),
             ],
         },
         NativeMenu {
             disabled: false,
-            name: "Tools".into(),
-            items: vec![Item::action("Open Log File", OpenLog)],
+            name: tr("Tools").into(),
+            items: vec![Item::action(tr("Open Log File"), OpenLog)],
         },
     ]);
 }
@@ -1068,6 +1081,7 @@ impl TerminalUi {
                     &self.app.shell_settings,
                     self.app.show_status_bar,
                     self.app.sharing_settings,
+                    language(),
                 )
             });
         if let Err(error) = result {
@@ -1184,7 +1198,7 @@ impl TerminalUi {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Select Shell".into()),
+            prompt: Some(tr("Select Shell").into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = paths.await;
@@ -1217,10 +1231,19 @@ impl TerminalUi {
         .detach();
     }
 
+    fn change_language(value: Language, window: &mut Window, cx: &mut ViewContext<Self>) {
+        set_language(value);
+        window.set_window_title(tr("Settings"));
+        #[cfg(target_os = "macos")]
+        update_native_menus(cx);
+        cx.refresh_windows();
+    }
+
     fn reset_settings(&mut self, window: &mut Window, cx: &mut ViewContext<Self>) {
         self.app.cursor_settings = CursorSettings::default();
         self.app.theme = ThemeMode::default();
         self.app.font_settings = settings::FontSettings::default();
+        Self::change_language(Language::default(), window, cx);
         self.app.show_status_bar = true;
         self.app.browser_settings = settings::BrowserSettings::default();
         self.app.shell_settings = settings::ShellSettings::default();
@@ -2499,7 +2522,7 @@ impl Render for TerminalUi {
         }
         #[cfg(windows)]
         if self.shutting_down {
-            return div().size_full().child("Closing…").into_any_element();
+            return div().size_full().child(tr("Closing…")).into_any_element();
         }
         let title = self.app.tabs[self.app.active].title().to_owned();
         if title != self.app.window_title {
@@ -2522,25 +2545,25 @@ impl Render for TerminalUi {
                 }
             })
             .when(!cfg!(target_os = "macos"), |menu| {
-                menu.child(self.menu_button("settings", "Settings", cx, |this, _, _| {
+                menu.child(self.menu_button("settings", tr("Settings"), cx, |this, _, _| {
                     this.app.settings_open = true;
                     this.menu = None;
                 }))
-                .child(self.menu_button("pane-menu", "Pane", cx, |this, _, _| {
+                .child(self.menu_button("pane-menu", tr("Pane"), cx, |this, _, _| {
                     this.menu = if this.menu == Some(Menu::Pane) {
                         None
                     } else {
                         Some(Menu::Pane)
                     };
                 }))
-                .child(self.menu_button("tools-menu", "Tools", cx, |this, _, _| {
+                .child(self.menu_button("tools-menu", tr("Tools"), cx, |this, _, _| {
                     this.menu = if this.menu == Some(Menu::Tools) {
                         None
                     } else {
                         Some(Menu::Tools)
                     };
                 }))
-                .child(self.menu_button("about", "About", cx, |this, _, _| {
+                .child(self.menu_button("about", tr("About"), cx, |this, _, _| {
                     this.app.about_open = true;
                     this.app.about_licenses = false;
                     this.menu = None;
@@ -2572,9 +2595,9 @@ impl Render for TerminalUi {
                 .child(Icon::new(IconName::PanelRight).size(px(16.)))
                 .tooltip(move |window, cx| {
                     Tooltip::new(if sidebar_visible {
-                        "Hide Git and Files"
+                        tr("Hide Git and Files")
                     } else {
-                        "Show Git and Files"
+                        tr("Show Git and Files")
                     })
                     .build(window, cx)
                 })
@@ -2703,7 +2726,7 @@ impl Render for TerminalUi {
                             })
                             .cursor_pointer()
                             .child(Icon::new(IconName::Close).size(px(14.)))
-                            .tooltip(|window, cx| Tooltip::new("Close tab").build(window, cx))
+                            .tooltip(|window, cx| Tooltip::new(tr("Close tab")).build(window, cx))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.app.close_tab(index);
                                 this.hover = None;
@@ -2744,7 +2767,7 @@ impl Render for TerminalUi {
                             .hover(|d| d.bg(theme.tab_hover()).text_color(theme.foreground()))
                             .cursor_pointer()
                             .child(Icon::new(IconName::Plus).size(px(16.)))
-                            .tooltip(|window, cx| Tooltip::new("New tab").build(window, cx))
+                            .tooltip(|window, cx| Tooltip::new(tr("New tab")).build(window, cx))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.new_tab(cx);
                                 cx.notify();
@@ -3111,7 +3134,7 @@ impl Render for TerminalUi {
             .bg(theme.surface())
             .border_t_1()
             .border_color(theme.border())
-            .child(self.button("paste", "Paste", cx, |this, _, _| this.session().paste()))
+            .child(self.button("paste", tr("Paste"), cx, |this, _, _| this.session().paste()))
             .child(div().overflow_hidden().text_ellipsis().child(status));
         let right = div()
             .flex_1()
@@ -3218,7 +3241,7 @@ impl Render for TerminalUi {
                         }),
                     )
                     .child(
-                        self.menu_button("close-pane", "Close Pane", cx, |this, _, _| {
+                        self.menu_button("close-pane", tr("Close Pane"), cx, |this, _, _| {
                             this.menu = None;
                             this.close_pane();
                         }),
@@ -3226,7 +3249,7 @@ impl Render for TerminalUi {
                 if self.app.tabs[self.app.active].focused().is_direct_share() {
                     items = items.child(self.menu_button(
                         "reconnect-tenimon",
-                        "Reconnect",
+                        tr("Reconnect"),
                         cx,
                         |this, window, cx| {
                             this.menu = None;
@@ -3238,7 +3261,7 @@ impl Render for TerminalUi {
             } else {
                 items = items.child(self.menu_button(
                     "connect-tenimon",
-                    "Connect to Tenimon…",
+                    tr("Connect to Tenimon…"),
                     cx,
                     |this, window, cx| {
                         this.open_share_dialog(false, window, cx);
@@ -3246,15 +3269,15 @@ impl Render for TerminalUi {
                 ));
                 {
                     if self.share_host.is_some() {
-                        items = items.child(self.menu_button("show-tenimon-code", "Sharing QR Code…", cx,
+                        items = items.child(self.menu_button("show-tenimon-code", tr("Sharing QR Code…"), cx,
                             |this, _, _| { if let Some(host) = &mut this.share_host { host.pairing_visible = true; } this.menu = None; }));
                     }
-                    items = items.child(self.menu_button("show-paired-devices", "Paired Devices…", cx,
+                    items = items.child(self.menu_button("show-paired-devices", tr("Paired Devices…"), cx,
                         |this, _, _| { this.paired_devices_open = true; this.menu = None; }));
                     items = if let Some(host) = &self.share_host {
                         items.child(self.menu_button(
                             "stop-tenimon-sharing",
-                            format!("Stop Tenimon Sharing ({})", host.address),
+                            format!("{} ({})", tr("Stop Tenimon Sharing"), host.address),
                             cx,
                             |this, _, _| {
                                 this.share_host = None;
@@ -3264,7 +3287,7 @@ impl Render for TerminalUi {
                     } else {
                         items.child(self.menu_button(
                             "start-tenimon-sharing",
-                            "Start Tenimon Sharing…",
+                            tr("Start Tenimon Sharing…"),
                             cx,
                             |this, window, cx| this.open_share_dialog(true, window, cx),
                         ))
@@ -3272,7 +3295,7 @@ impl Render for TerminalUi {
                 }
                 items = items.child(self.menu_button(
                     "open-log-file",
-                    "Open Log File",
+                    tr("Open Log File"),
                     cx,
                     |this, _, _| {
                         this.menu = None;
@@ -3285,7 +3308,7 @@ impl Render for TerminalUi {
                 {
                     items = items.child(self.menu_button(
                         "open-ssh-browser",
-                        "Open SSH Browser",
+                        tr("Open SSH Browser"),
                         cx,
                         |this, window, cx| {
                             this.menu = None;
@@ -3356,7 +3379,7 @@ impl Render for TerminalUi {
                 items = items
                     .child(self.menu_button(
                         "rename-workspace",
-                        "Rename…",
+                        tr("Rename…"),
                         cx,
                         move |this, window, cx| {
                             this.workspace_context = None;
@@ -3378,7 +3401,7 @@ impl Render for TerminalUi {
                     ))
                     .child(self.menu_button(
                         "close-workspace",
-                        "Close Workspace",
+                        tr("Close Workspace"),
                         cx,
                         move |this, window, cx| {
                             this.workspace_context = None;
@@ -3389,7 +3412,7 @@ impl Render for TerminalUi {
             } else if let Some(tab_id) = self.tab_context {
                 items = items.child(self.menu_button(
                     "rename-tab",
-                    "Rename Tab…",
+                    tr("Rename Tab…"),
                     cx,
                     move |this, window, cx| {
                         this.workspace_context = None;
@@ -3406,7 +3429,7 @@ impl Render for TerminalUi {
                 ));
                 items = items.child(self.menu_button(
                     "close-tab",
-                    "Close Tab",
+                    tr("Close Tab"),
                     cx,
                     move |this, window, cx| {
                         this.workspace_context = None;
@@ -3422,7 +3445,7 @@ impl Render for TerminalUi {
                 items = items
                     .child(self.menu_button_enabled(
                         "menu-copy",
-                        "Copy",
+                        tr("Copy"),
                         can_copy,
                         cx,
                         |this, window, cx| {
@@ -3433,7 +3456,7 @@ impl Render for TerminalUi {
                     ))
                     .child(self.menu_button_enabled(
                         "menu-paste",
-                        "Paste",
+                        tr("Paste"),
                         can_paste,
                         cx,
                         |this, window, cx| {
@@ -3483,7 +3506,7 @@ impl Render for TerminalUi {
                     .items_center()
                     .gap(px(8.))
                     .when(!hosting && self.app.share_selected.is_some(), |row| {
-                        row.child(Button::new("delete-share").label("Delete").on_click(
+                        row.child(Button::new("delete-share").label(tr("Delete")).on_click(
                             cx.listener(|this, _, window, cx| {
                                 this.app.forget_share_connection();
                                 this.sync_share_inputs(window, cx);
@@ -3494,7 +3517,7 @@ impl Render for TerminalUi {
                     .child(div().flex_1())
                     .child(
                         Button::new("cancel-share")
-                            .label("Cancel")
+                            .label(tr("Cancel"))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.app.share_address = None;
                                 this.focus.focus(window, cx);
@@ -3504,7 +3527,7 @@ impl Render for TerminalUi {
                     .when(!hosting, |row| {
                         row.child(
                             Button::new("save-share")
-                                .label("Save")
+                                .label(tr("Save"))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.app.save_share_connection();
                                     this.sync_share_inputs(window, cx);
@@ -3514,7 +3537,7 @@ impl Render for TerminalUi {
                     });
             if hosting {
                 actions =
-                    actions.child(Button::new("view-only-share").label("View Only").on_click(
+                    actions.child(Button::new("view-only-share").label(tr("View Only")).on_click(
                         cx.listener(|this, _, window, cx| {
                             this.submit_share(true, window, cx);
                             cx.notify();
@@ -3523,7 +3546,7 @@ impl Render for TerminalUi {
             }
             actions = actions.child(
                 Button::new("connect-share")
-                    .label(if hosting { "Allow Control" } else { "Connect" })
+                    .label(if hosting { tr("Allow Control") } else { tr("Connect") })
                     .primary()
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.submit_share(false, window, cx);
@@ -3542,7 +3565,7 @@ impl Render for TerminalUi {
                             .flex()
                             .flex_col()
                             .gap(px(6.))
-                            .child(label("Connection name"))
+                            .child(label(tr("Connection name")))
                             .child(Input::new(&self.share_name_input))
                         .child(div().text_size(rems(11. / 12.)).text_color(theme.tab_icon()).child(self.app.share_selected.as_ref().and_then(|id| self.app.share_recent.iter().find(|p| &p.id == id)).and_then(|p| p.peer_summary.clone()).unwrap_or_default())),
                     )
@@ -3553,12 +3576,12 @@ impl Render for TerminalUi {
                         .flex_col()
                         .gap(px(6.))
                         .child(label(if hosting {
-                            "Listen address"
+                            tr("Listen address")
                         } else {
-                            "Server address"
+                            tr("Server address")
                         }))
                         .child(if !hosting && self.app.share_address.as_deref().is_some_and(direct_share::pairing::viewer::is_paired) {
-                            label("Paired Server · connection details stored securely").into_any_element()
+                            label(tr("Paired Server · connection details stored securely")).into_any_element()
                         } else { Input::new(&self.share_input).into_any_element() }),
                 )
                 .when(!hosting, |form| {
@@ -3568,7 +3591,7 @@ impl Render for TerminalUi {
                             .items_center()
                             .justify_between()
                             .gap(px(10.))
-                            .child(label("Mac virtual display"))
+                            .child(label(tr("Mac virtual display")))
                             .child(
                                 Switch::new("share-virtual-display")
                                     .checked(self.app.share_virtual_display)
@@ -3591,9 +3614,9 @@ impl Render for TerminalUi {
                             .border_1()
                             .border_color(theme.border())
                             .rounded(px(8.))
-                            .child(div().text_size(rems(1.)).child("SOCKS5 proxy"))
+                            .child(div().text_size(rems(1.)).child(tr("SOCKS5 proxy")))
                             .child(label(
-                                "Leave the proxy address empty for a direct connection.",
+                                tr("Leave the proxy address empty for a direct connection."),
                             ))
                             .child(Input::new(&self.share_proxy_input))
                             .child(
@@ -3607,7 +3630,7 @@ impl Render for TerminalUi {
                                             .flex()
                                             .flex_col()
                                             .gap(px(6.))
-                                            .child(label("Username"))
+                                            .child(label(tr("Username")))
                                             .child(Input::new(&self.share_proxy_user)),
                                     )
                                     .child(
@@ -3617,15 +3640,15 @@ impl Render for TerminalUi {
                                             .flex()
                                             .flex_col()
                                             .gap(px(6.))
-                                            .child(label("Password"))
+                                            .child(label(tr("Password")))
                                             .child(Input::new(&self.share_proxy_password)),
                                     ),
                             )
-                            .child(label("Password is kept for this app session only.")),
+                            .child(label(tr("Password is kept for this app session only."))),
                     )
                 })
                 .when(hosting, |form| {
-                    form.child(label("Devices that can reach this port can connect."))
+                    form.child(label(tr("Devices that can reach this port can connect.")))
                 });
             let sidebar =
                 div()
@@ -3638,8 +3661,8 @@ impl Render for TerminalUi {
                             .flex()
                             .items_center()
                             .justify_between()
-                            .child(label("SAVED CONNECTIONS"))
-                            .child(Button::new("new-share").label("New").small().on_click(
+                            .child(label(tr("SAVED CONNECTIONS")))
+                            .child(Button::new("new-share").label(tr("New")).small().on_click(
                                 cx.listener(|this, _, window, cx| {
                                     this.app.new_share_connection();
                                     this.sync_share_inputs(window, cx);
@@ -3660,7 +3683,7 @@ impl Render for TerminalUi {
                             .when(self.app.share_recent.is_empty(), |list| {
                                 list.child(
                         div().p(px(12.)).text_size(rems(1.)).text_color(theme.tab_icon())
-                            .child("Save a connection to keep its address and proxy together.")
+                            .child(tr("Save a connection to keep its address and proxy together."))
                     )
                             })
                             .children(self.app.share_recent.iter().enumerate().map(
@@ -3698,7 +3721,7 @@ impl Render for TerminalUi {
                                                 .text_size(rems(11. / 12.))
                                                 .text_color(theme.tab_icon())
                                                 .truncate()
-                                                .child(if direct_share::pairing::viewer::is_paired(&profile.address) { "Paired Server".to_owned() } else { profile.address.clone() }),
+                                                .child(if direct_share::pairing::viewer::is_paired(&profile.address) { tr("Paired Server").to_owned() } else { profile.address.clone() }),
                                         )
                                         .child(
                                             div()
@@ -3708,7 +3731,7 @@ impl Render for TerminalUi {
                                                 .child(if direct_share::pairing::viewer::is_paired(&profile.address) {
                                                     "Encrypted Tailcat".to_owned()
                                                 } else if profile.proxy.address.is_empty() {
-                                                    "Direct connection".to_owned()
+                                                    tr("Direct connection").to_owned()
                                                 } else {
                                                     format!("SOCKS5 · {}", profile.proxy.address)
                                                 }),
@@ -3743,14 +3766,14 @@ impl Render for TerminalUi {
                         .flex_col()
                         .gap(px(6.))
                         .child(div().text_size(rems(20. / 12.)).child(if hosting {
-                            "Start Tenimon Sharing"
+                            tr("Start Tenimon Sharing")
                         } else {
-                            "Connect to Tenimon"
+                            tr("Connect to Tenimon")
                         }))
                         .child(label(if hosting {
-                            "Share your desktop with another device."
+                            tr("Share your desktop with another device.")
                         } else {
-                            "Choose a saved connection or create a new one."
+                            tr("Choose a saved connection or create a new one.")
                         })),
                 )
                 .child(
@@ -3806,19 +3829,19 @@ impl Render for TerminalUi {
                 .border_color(theme.border())
                 .rounded(px(6.))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child("Rename Tab")
+                .child(tr("Rename Tab"))
                 .child(Input::new(&self.rename_input))
-                .child("Leave empty to restore the automatic title.")
+                .child(tr("Leave empty to restore the automatic title."))
                 .child(
                     div()
                         .flex()
                         .gap(px(8.))
-                        .child(self.button("save-tab-name", "Save", cx, |this, window, cx| {
+                        .child(self.button("save-tab-name", tr("Save"), cx, |this, window, cx| {
                             this.app.finish_rename_tab();
                             this.focus.focus(window, cx);
                         }))
                         .child(
-                            self.button("cancel-tab-name", "Cancel", cx, |this, window, cx| {
+                            self.button("cancel-tab-name", tr("Cancel"), cx, |this, window, cx| {
                                 this.app.rename_tab = None;
                                 this.focus.focus(window, cx);
                             }),
@@ -4096,7 +4119,7 @@ impl TerminalUi {
             .text_color(theme.foreground())
             .hover(|d| d.bg(gpui::Hsla::from(theme.border()).opacity(0.4)))
             .child(Icon::new(IconName::PanelLeft).size(px(16.)))
-            .tooltip(|window, cx| Tooltip::new("Toggle Sidebar").build(window, cx))
+            .tooltip(|window, cx| Tooltip::new(tr("Toggle Sidebar")).build(window, cx))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.workspace_sidebar_visible = !this.workspace_sidebar_visible;
                 cx.notify();
@@ -4178,8 +4201,8 @@ impl TerminalUi {
             let mut controls = div().flex().items_center().gap(px(4.)).child(
                 Select::new(select)
                     .small()
-                    .search_placeholder("Search fonts…")
-                    .placeholder("Add fallback font…")
+                    .search_placeholder(tr("Search fonts…"))
+                    .placeholder(tr("Add fallback font…"))
                     .cleanable(existing)
                     .flex_1()
                     .min_w_0(),
@@ -4213,8 +4236,42 @@ impl TerminalUi {
             fallbacks = fallbacks.child(controls);
         }
         let preview_font = self.app.font_settings.clone();
+        let mut languages = div()
+            .flex()
+            .p(px(2.))
+            .rounded(px(8.))
+            .border_1()
+            .border_color(theme.border())
+            .bg(theme.surface());
+        for (value, label) in i18n::LANGUAGES {
+            let selected = language() == value;
+            languages = languages.child(
+                div()
+                    .id(label)
+                    .px(px(10.))
+                    .py(px(4.))
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .text_color(theme.tab_icon())
+                    .when(selected, |item| {
+                        item.bg(theme.background())
+                            .text_color(theme.foreground())
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .shadow_sm()
+                    })
+                    .when(!selected, |item| item.hover(|item| item.bg(theme.tab_hover())))
+                    .child(label)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if language() != value {
+                            Self::change_language(value, window, cx);
+                            this.apply_settings();
+                            cx.notify();
+                        }
+                    })),
+            );
+        }
         let mut themes = div().flex().gap(px(4.));
-        for (value, label) in [(ThemeMode::Dark, "Dark"), (ThemeMode::Light, "Light")] {
+        for (value, label) in [(ThemeMode::Dark, tr("Dark")), (ThemeMode::Light, tr("Light"))] {
             themes = themes.child(
                 Button::new(label)
                     .label(label)
@@ -4233,9 +4290,9 @@ impl TerminalUi {
         }
         let mut shapes = div().flex().gap(px(4.));
         for (shape, label) in [
-            (CursorShape::Block, "Block"),
-            (CursorShape::Underline, "Underline"),
-            (CursorShape::Beam, "Bar"),
+            (CursorShape::Block, tr("Block")),
+            (CursorShape::Underline, tr("Underline")),
+            (CursorShape::Beam, tr("Bar")),
         ] {
             shapes = shapes.child(
                 Button::new(label)
@@ -4255,7 +4312,7 @@ impl TerminalUi {
                 row()
                     .child(description(
                         "Shell",
-                        "Shell for new terminals. --shell takes priority.",
+                        tr("Shell for new terminals. --shell takes priority."),
                     ))
                     .child(
                         div()
@@ -4267,13 +4324,13 @@ impl TerminalUi {
                                     Select::new(&self.shell_select)
                                         .small()
                                         .menu_width(shell_menu_width(window))
-                                        .search_placeholder("Search shells…")
+                                        .search_placeholder(tr("Search shells…"))
                                         .w_full(),
                                 ),
                             )
                             .child(
                                 Button::new("shell-browse")
-                                    .label("Browse…")
+                                    .label(tr("Browse…"))
                                     .small()
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.browse_shell(window, cx)
@@ -4287,7 +4344,7 @@ impl TerminalUi {
                     element
                         .child(divider())
                         .child(
-                            row().child(description("Program", "Executable name or path."))
+                            row().child(description(tr("Program"), tr("Executable name or path.")))
                                 .child(
                                     div()
                                         .w(px(260.))
@@ -4298,8 +4355,8 @@ impl TerminalUi {
                         .child(
                             row()
                                 .child(description(
-                                    "Arguments",
-                                    "Optional startup arguments. Quote Windows paths and values with spaces.",
+                                    tr("Arguments"),
+                                    tr("Optional startup arguments. Quote Windows paths and values with spaces."),
                                 ))
                                 .child(
                                     div()
@@ -4324,8 +4381,8 @@ impl TerminalUi {
             .child(
                 row()
                     .child(description(
-                        "Environment Variables",
-                        "One NAME=value per line. Applies to new local terminals. Values are literal.",
+                        tr("Environment Variables"),
+                        tr("One NAME=value per line. Applies to new local terminals. Values are literal."),
                     ))
                     .child(
                         div().w(px(320.)).child(
@@ -4339,8 +4396,8 @@ impl TerminalUi {
             .child(
                 row()
                     .child(description(
-                        "Use tenimon-tailcat",
-                        "Start Tailcat with new sharing services for Tenimon QR connections. IP connections remain available when off.",
+                        tr("Use tenimon-tailcat"),
+                        tr("Start Tailcat with new sharing services for Tenimon QR connections. IP connections remain available when off."),
                     ))
                     .child(
                         Switch::new("use-tailcat")
@@ -4358,11 +4415,13 @@ impl TerminalUi {
             div()
                 .flex()
                 .flex_col()
+                .child(row().child(tr("Interface")).child(languages))
+                .child(divider())
                 .child(
                     row()
                         .child(description(
-                            "Status Bar",
-                            "Show the bottom bar with Paste and session status.",
+                            tr("Status Bar"),
+                            tr("Show the bottom bar with Paste and session status."),
                         ))
                         .child(
                             Switch::new("show-status-bar")
@@ -4379,15 +4438,15 @@ impl TerminalUi {
                 .child(
                     row()
                         .child(description(
-                            "UI Font",
-                            "Font for menus, settings and other interface text.",
+                            tr("UI Font"),
+                            tr("Font for menus, settings and other interface text."),
                         ))
                         .when_some(self.ui_font_select.as_ref(), |row, select| {
                             row.child(
                                 div().w(px(220.)).child(
                                     Select::new(select)
                                         .small()
-                                        .search_placeholder("Search UI fonts…")
+                                        .search_placeholder(tr("Search UI fonts…"))
                                         .w_full(),
                                 ),
                             )
@@ -4397,8 +4456,8 @@ impl TerminalUi {
                 .child(
                     row()
                         .child(description(
-                            "UI Font Size",
-                            "Interface text size in pixels, from 8 to 48.",
+                            tr("UI Font Size"),
+                            tr("Interface text size in pixels, from 8 to 48."),
                         ))
                         .child(
                             div()
@@ -4411,8 +4470,8 @@ impl TerminalUi {
                 .child(
                     row()
                         .child(description(
-                            "Theme",
-                            "Choose the window and terminal appearance.",
+                            tr("Theme"),
+                            tr("Choose the window and terminal appearance."),
                         ))
                         .child(themes),
                 )
@@ -4420,8 +4479,8 @@ impl TerminalUi {
                 .child(
                     row()
                         .child(description(
-                            "Font Size",
-                            "Terminal text size in pixels, from 8 to 48.",
+                            tr("Font Size"),
+                            tr("Terminal text size in pixels, from 8 to 48."),
                         ))
                         .child(
                             div()
@@ -4434,14 +4493,14 @@ impl TerminalUi {
                 .child(
                     row()
                         .child(description(
-                            "Font Family",
-                            "Use a monospace font to keep characters aligned.",
+                            tr("Font Family"),
+                            tr("Use a monospace font to keep characters aligned."),
                         ))
                         .child(
                             div().w(px(220.)).flex_shrink_0().child(
                                 Select::new(&self.font_select)
                                     .small()
-                                    .search_placeholder("Search fonts…")
+                                    .search_placeholder(tr("Search fonts…"))
                                     .w_full(),
                             ),
                         ),
@@ -4450,8 +4509,8 @@ impl TerminalUi {
                 .child(
                     row()
                         .child(description(
-                            "Fallbacks",
-                            "Tried in order for characters the family lacks.",
+                            tr("Fallbacks"),
+                            tr("Tried in order for characters the family lacks."),
                         ))
                         .child(fallbacks),
                 )
@@ -4459,8 +4518,8 @@ impl TerminalUi {
                 .child(
                     row()
                         .child(description(
-                            "CJK Font",
-                            "Draws Chinese, Japanese and Korean characters.",
+                            tr("CJK Font"),
+                            tr("Draws Chinese, Japanese and Korean characters."),
                         ))
                         .when_some(self.cjk_select.as_ref(), |row, select| {
                             row.child(
@@ -4468,8 +4527,8 @@ impl TerminalUi {
                                     Select::new(select)
                                         .small()
                                         .w_full()
-                                        .placeholder("Automatic")
-                                        .search_placeholder("Search fonts…")
+                                        .placeholder(tr("Automatic"))
+                                        .search_placeholder(tr("Search fonts…"))
                                         .cleanable(true),
                                 ),
                             )
@@ -4512,12 +4571,12 @@ impl TerminalUi {
                         self.app.font_settings.size * TERMINAL_LINE_HEIGHT * 3. + 16.
                     )),
                 )
-                .child(div().mt(px(24.)).opacity(0.6).child("CURSOR"))
+                .child(div().mt(px(24.)).opacity(0.6).child(tr("CURSOR")))
                 .child(
                     row()
                         .child(description(
-                            "Cursor Style",
-                            "Choose the terminal cursor shape.",
+                            tr("Cursor Style"),
+                            tr("Choose the terminal cursor shape."),
                         ))
                         .child(shapes),
                 )
@@ -4525,8 +4584,8 @@ impl TerminalUi {
                 .child(
                     row()
                         .child(description(
-                            "Cursor Blinking",
-                            "Blink the cursor while the terminal is focused.",
+                            tr("Cursor Blinking"),
+                            tr("Blink the cursor while the terminal is focused."),
                         ))
                         .child(
                             Switch::new("cursor-blinking")
@@ -4545,8 +4604,8 @@ impl TerminalUi {
                         .child(
                             row()
                                 .child(description(
-                                    "Open Links in Built-in Browser",
-                                    "Off uses the system browser; on uses the current SSH session.",
+                                    tr("Open Links in Built-in Browser"),
+                                    tr("Off uses the system browser; on uses the current SSH session."),
                                 ))
                                 .child(
                                     Switch::new("open-links-in-browser")
@@ -4575,8 +4634,8 @@ impl TerminalUi {
             .flex_col()
             .gap(px(4.));
         for (terminal, label, icon) in [
-            (false, "Appearance", IconName::Palette),
-            (true, "Terminal", IconName::SquareTerminal),
+            (false, tr("Appearance"), IconName::Palette),
+            (true, tr("Terminal"), IconName::SquareTerminal),
         ] {
             sidebar = sidebar.child(
                 div()
@@ -4639,9 +4698,9 @@ impl TerminalUi {
                             .border_color(theme.border())
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .child(if self.settings_terminal {
-                                "Terminal"
+                                tr("Terminal")
                             } else {
-                                "Appearance"
+                                tr("Appearance")
                             }),
                     )
                     .child(
@@ -4674,11 +4733,11 @@ impl TerminalUi {
                                     .text_size(rems(11. / 12.))
                                     .text_color(theme.foreground())
                                     .opacity(0.65)
-                                    .child("Changes are saved automatically."),
+                                    .child(tr("Changes are saved automatically.")),
                             )
                             .child(
                                 Button::new("settings-reset")
-                                    .label("Reset Defaults")
+                                    .label(tr("Reset Defaults"))
                                     .small()
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.reset_settings(window, cx)
@@ -4825,7 +4884,7 @@ impl TerminalUi {
                 if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
                     let program = input.read(cx).value().to_string();
                     if program.trim().is_empty() {
-                        this.app.error = Some("Shell program cannot be empty".into());
+                        this.app.error = Some(tr("Shell program cannot be empty").into());
                     } else if program != this.app.shell_settings.program {
                         this.app.shell_settings.program = program;
                         this.refresh_shell_choices(window, cx);
@@ -4892,7 +4951,7 @@ impl TerminalUi {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 window_min_size: Some(size(px(760.), px(480.))),
                 titlebar: Some(gpui::TitlebarOptions {
-                    title: Some("Settings".into()),
+                    title: Some(tr("Settings").into()),
                     appears_transparent: false,
                     traffic_light_position: None,
                 }),
@@ -5031,7 +5090,7 @@ impl TerminalUi {
                     .mt(px(8.))
                     .text_size(rems(1.))
                     .opacity(0.8)
-                    .child("A lightweight terminal for"),
+                    .child(tr("A lightweight terminal for")),
             )
             .child(
                 div()
@@ -5063,7 +5122,7 @@ impl TerminalUi {
                 div()
                     .text_size(rems(11. / 12.))
                     .opacity(0.5)
-                    .child("Local development build"),
+                    .child(tr("Local development build")),
             );
         }
         panel = panel.child(
@@ -5072,13 +5131,13 @@ impl TerminalUi {
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .child(self.about_button("docs", "Docs", cx, |_, _, cx| {
+                .child(self.about_button("docs", tr("Docs"), cx, |_, _, cx| {
                     cx.open_url("https://github.com/wynemo/tenimon-desktop/blob/main/TECHNICAL.md")
                 }))
                 .child(self.about_button("github", "GitHub", cx, |_, _, cx| {
                     cx.open_url("https://github.com/wynemo/tenimon-desktop")
                 }))
-                .child(self.about_button("licenses", "Licenses", cx, |this, _, _| {
+                .child(self.about_button("licenses", tr("Licenses"), cx, |this, _, _| {
                     this.app.about_licenses = !this.app.about_licenses
                 })),
         );
@@ -5097,7 +5156,7 @@ impl TerminalUi {
         if let Some(url) = self.app.updater.state.notes_url() {
             panel = panel.child(self.menu_button(
                 "release-notes",
-                "Release Notes",
+                tr("Release Notes"),
                 cx,
                 move |_, _, cx| cx.open_url(&url),
             ));

@@ -60,7 +60,7 @@ impl TerminalUi {
                 titlebar: Some(gpui::TitlebarOptions {
                     title: Some(
                         if devices {
-                            "Paired Devices"
+                            tr("Paired Devices")
                         } else {
                             "Connect with Tenimon"
                         }
@@ -145,7 +145,7 @@ impl TerminalUi {
                     .child(div().text_color(theme.tab_icon()).child("Scan with Tenimon, or paste the link in Server address."))
                     .child(format!("30 分钟内有效 · {:02}:{:02} remaining", host.pairing.remaining()/60, host.pairing.remaining()%60))
                     .child(Button::new("copy-sharing-link").w_full().primary()
-                        .label(if host.pairing.copied() { "Copied" } else { "Copy connection link" })
+                        .label(if host.pairing.copied() { tr("Copied") } else { tr("Copy connection link") })
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.write_to_clipboard(gpui::ClipboardItem::new_string(link.clone()));
                             if let Some(host) = &mut this.share_host { host.pairing.mark_copied(); }
@@ -168,9 +168,9 @@ impl TerminalUi {
             .child(
                 Button::new("regenerate-sharing-code")
                     .label(if matches!(host.pairing.status(), Status::Failed) {
-                        "Retry"
+                        tr("Retry")
                     } else {
-                        "New code"
+                        tr("New code")
                     })
                     .disabled(!self.app.sharing_settings.use_tailcat)
                     .small()
@@ -183,7 +183,7 @@ impl TerminalUi {
             )
             .child(
                 Button::new("stop-code-sharing")
-                    .label("Stop sharing")
+                    .label(tr("Stop sharing"))
                     .small()
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.share_host = None;
@@ -274,9 +274,9 @@ impl TerminalUi {
                             "{} · {}",
                             device.name,
                             if device.connected {
-                                "Connected"
+                                tr("Connected")
                             } else {
-                                "Offline"
+                                tr("Offline")
                             }
                         ))
                         .child(
@@ -305,7 +305,7 @@ impl TerminalUi {
                                 .flex()
                                 .items_center()
                                 .justify_between()
-                                .child("Allow viewing")
+                                .child(tr("Allow viewing"))
                                 .child(
                                     Switch::new(("device-view", index))
                                         .checked(device.view)
@@ -324,7 +324,7 @@ impl TerminalUi {
                                 .flex()
                                 .items_center()
                                 .justify_between()
-                                .child("Allow control and clipboard")
+                                .child(tr("Allow control and clipboard"))
                                 .child(
                                     Switch::new(("device-control", index))
                                         .checked(device.control)
@@ -344,7 +344,7 @@ impl TerminalUi {
                                 .gap(px(8.))
                                 .child(
                                     Button::new(("disconnect-device", index))
-                                        .label("Disconnect")
+                                        .label(tr("Disconnect"))
                                         .small()
                                         .disabled(!device.connected)
                                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -357,7 +357,7 @@ impl TerminalUi {
                                 )
                                 .child(
                                     Button::new(("remove-device", index))
-                                        .label("Remove")
+                                        .label(tr("Remove"))
                                         .small()
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.manage_paired_device(&id, DeviceAction::Remove);
