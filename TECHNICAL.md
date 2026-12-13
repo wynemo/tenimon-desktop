@@ -213,7 +213,7 @@ open_links_in_browser = true
 
 Chromium 的 `host-resolver-rules` 同样会作用于代理入口的 IP 地址，因此阻止本地 DNS 时必须保留 `EXCLUDE 127.0.0.1`，使本地 SOCKS 监听端口仍可连接。
 
-Windows 的 GPUI DirectComposition 合成层放在原生子窗口下方，让 WebView2 子窗口能显示在终端界面之上。这项修正在 `vendor/gpui` 中维护（基于 GPUI 0.2.2）；上游的 `topmost = true` 会让不透明 GPUI 背景覆盖浏览器，造成请求成功、DOM 已加载但仍看到空白。Windows CI 同时打开真实 GPUI 窗口与 WebView2，并检查屏幕像素，验证浏览器内容没有被覆盖。
+Windows 的 GPUI DirectComposition 合成层放在原生子窗口下方，让 WebView2 子窗口能显示在终端界面之上。这项修正在 [tenimon-gpui](https://github.com/wynemo/tenimon-gpui) 中维护，基于 GPUI 0.2.2。升级补丁时同步更新 `Cargo.toml` 中的 Git 提交和 `Cargo.lock`。上游的 `topmost = true` 会让不透明 GPUI 背景覆盖浏览器，造成请求成功、DOM 已加载但仍看到空白。Windows CI 同时打开真实 GPUI 窗口与 WebView2，并检查屏幕像素，验证浏览器内容没有被覆盖。
 
 浏览器和 VNC 共用的顶部标签栏提供 **Maximize / Restore**：点击 **Maximize** 后，面板占满应用窗口内容区，隐藏终端、主菜单、终端标签栏和底部状态栏；面板自身的标签栏与工具栏继续显示，可切换页面或点击 **Restore** 恢复原来的左右分栏宽度。切换大小不会重新连接 SSH、VNC 或重新加载网页；最大化时键盘输入不会发送到隐藏的终端。点击 **Close** 或关闭最后一个页面也会恢复终端界面。
 
@@ -409,7 +409,7 @@ TENIMON_LOG='warn,tenimon=debug' cargo run --release
 
 任务管理器或进程查看器中的共享 GPU 内存可能同时计入进程工作集，不能与工作集直接相加。排查时记录同一 PID 的私有工作集、提交量和共享 GPU 内存，区分重启前后的进程。
 
-Windows 使用的 GPUI 0.2.2 DirectX 后端原先在每个绘制批次上传动态缓冲，并使用 `D3D11_MAP_WRITE_DISCARD`。GPU 尚未完成旧批次时，运行时可分配新的底层存储保留旧数据；大量交错的文字和背景批次会放大驱动内存占用。本地补丁将阴影、矩形、下划线、单色和彩色精灵分别合并为每帧一次上传，批次通过带 `FirstElement` 偏移的 shader resource view 读取对应片段，保留原绘制顺序。视图按批次复用，场景缩小时清理多余视图；路径绘制暂时沿用原有上传方式。
+Windows 使用的 GPUI 0.2.2 DirectX 后端原先在每个绘制批次上传动态缓冲，并使用 `D3D11_MAP_WRITE_DISCARD`。GPU 尚未完成旧批次时，运行时可分配新的底层存储保留旧数据；大量交错的文字和背景批次会放大驱动内存占用。Tenimon 的 GPUI 补丁将阴影、矩形、下划线、单色和彩色精灵分别合并为每帧一次上传，批次通过带 `FirstElement` 偏移的 shader resource view 读取对应片段，保留原绘制顺序。视图按批次复用，场景缩小时清理多余视图；路径绘制暂时沿用原有上传方式。
 
 该改动针对已定位的缓冲上传放大路径，内存下降幅度与驱动回收行为须用 Windows Release 构建实际运行确认。对比时保持相同窗口尺寸、缩放和终端输出，观察持续输出、滚动、切换标签、菜单及内嵌图片，记录共享 GPU 内存是否趋于稳定。仅修改源码不会改变正在运行的旧进程。
 

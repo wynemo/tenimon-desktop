@@ -3346,6 +3346,7 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.2.2"
+source = "git+https://github.com/wynemo/tenimon-gpui.git?rev=659b145a543d6f0a3d8d0ce39299a2e597772755#659b145a543d6f0a3d8d0ce39299a2e597772755"
 dependencies = [
  "anyhow",
  "as-raw-xcb-connection",

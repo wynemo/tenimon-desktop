@@ -106,7 +106,7 @@ webview2-com = "0.39.1"
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi"] }
 
 [patch.crates-io]
-gpui = { path = "vendor/gpui" }
+gpui = { git = "https://github.com/wynemo/tenimon-gpui.git", rev = "659b145a543d6f0a3d8d0ce39299a2e597772755" }
 alacritty_terminal = { path = "vendor/alacritty_terminal" }
 eframe = { path = "vendor/eframe" }
 egui-winit = { path = "vendor/egui-winit" }
