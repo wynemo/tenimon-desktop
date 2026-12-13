@@ -517,8 +517,7 @@ pub(super) struct TerminalUi {
     clipboard_owner: std::result::Result<isize, String>,
     #[cfg(windows)]
     shutting_down: bool,
-    #[cfg(windows)]
-    browser_error_dismissal: Option<gpui::Task<()>>,
+    error_dismissal: Option<gpui::Task<()>>,
     _redraw: gpui::Subscription,
     _activation: gpui::Subscription,
     _poll: gpui::Task<()>,
@@ -694,7 +693,7 @@ impl TerminalUi {
                     this.app.share_name = input.read(cx).value().to_string();
                 }
                 if matches!(event, InputEvent::PressEnter { .. }) {
-                    this.submit_share(false, window);
+                    this.submit_share(false, window, cx);
                 }
                 cx.notify();
             },
@@ -707,7 +706,7 @@ impl TerminalUi {
                 if let Some(address) = &mut this.app.share_address {
                     *address = input.read(cx).value().to_string();
                     if matches!(event, InputEvent::PressEnter { .. }) {
-                        this.submit_share(true, window);
+                        this.submit_share(true, window, cx);
                     }
                     cx.notify();
                 }
@@ -726,7 +725,7 @@ impl TerminalUi {
                     this.app.share_proxy.address = input.read(cx).value().to_string();
                 }
                 if matches!(event, InputEvent::PressEnter { .. }) {
-                    this.submit_share(false, window);
+                    this.submit_share(false, window, cx);
                 }
                 cx.notify();
             },
@@ -744,7 +743,7 @@ impl TerminalUi {
                     this.app.share_proxy.username = input.read(cx).value().to_string();
                 }
                 if matches!(event, InputEvent::PressEnter { .. }) {
-                    this.submit_share(false, window);
+                    this.submit_share(false, window, cx);
                 }
                 cx.notify();
             },
@@ -763,7 +762,7 @@ impl TerminalUi {
                     this.app.share_proxy.password = input.read(cx).value().to_string();
                 }
                 if matches!(event, InputEvent::PressEnter { .. }) {
-                    this.submit_share(false, window);
+                    this.submit_share(false, window, cx);
                 }
                 cx.notify();
             },
@@ -846,8 +845,7 @@ impl TerminalUi {
             clipboard_owner: windows_clipboard_owner(window).map_err(|e| format!("{e:#}")),
             #[cfg(windows)]
             shutting_down: false,
-            #[cfg(windows)]
-            browser_error_dismissal: None,
+            error_dismissal: None,
             _redraw: redraw,
             _activation: activation,
             _poll: task,
@@ -886,7 +884,7 @@ impl TerminalUi {
             .is_some_and(|host| host.is_finished())
         {
             self.share_host = None;
-            self.app.error = Some("Tenimon sharing listener stopped".into());
+            self.show_transient_error("Tenimon sharing listener stopped".into(), cx);
             changed = true;
         }
         if matches!(self.app.updater.state, tenimon::update::State::Restarting) {
@@ -1006,7 +1004,7 @@ impl TerminalUi {
         }
     }
 
-    fn submit_share(&mut self, read_only: bool, window: &mut Window) {
+    fn submit_share(&mut self, read_only: bool, window: &mut Window, cx: &mut ViewContext<Self>) {
         if self.share_host_dialog {
             let Some(address) = self.app.share_address.take() else {
                 return;
@@ -1029,7 +1027,7 @@ impl TerminalUi {
                     self.share_host = Some(host);
                     self.app.error = None;
                 }
-                Err(error) => self.app.error = Some(format!("{error:#}")),
+                Err(error) => self.show_transient_error(format!("{error:#}"), cx),
             }
             self.focus.focus(window);
             return;
@@ -3520,7 +3518,7 @@ impl Render for TerminalUi {
                 actions =
                     actions.child(Button::new("view-only-share").label("View Only").on_click(
                         cx.listener(|this, _, window, cx| {
-                            this.submit_share(true, window);
+                            this.submit_share(true, window, cx);
                             cx.notify();
                         }),
                     ));
@@ -3530,7 +3528,7 @@ impl Render for TerminalUi {
                     .label(if hosting { "Allow Control" } else { "Connect" })
                     .primary()
                     .on_click(cx.listener(|this, _, window, cx| {
-                        this.submit_share(false, window);
+                        this.submit_share(false, window, cx);
                         cx.notify();
                     })),
             );
@@ -3897,8 +3895,12 @@ impl TerminalUi {
     #[cfg(windows)]
     fn show_browser_error(&mut self, message: String, cx: &mut ViewContext<Self>) {
         tracing::warn!(%message, "SSH browser could not open");
+        self.show_transient_error(message, cx);
+    }
+
+    fn show_transient_error(&mut self, message: String, cx: &mut ViewContext<Self>) {
         self.app.error = Some(message.clone());
-        self.browser_error_dismissal = Some(cx.spawn(async move |this, cx| {
+        self.error_dismissal = Some(cx.spawn(async move |this, cx| {
             gpui::Timer::after(Duration::from_secs(5)).await;
             let _ = this.update(cx, |this, cx| {
                 if this.app.error.as_ref() == Some(&message) {
