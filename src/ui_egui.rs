@@ -484,7 +484,7 @@ impl TerminalSession {
                             (code, true),
                             ctx.input(|i| i.modifiers),
                         ) {
-                            self.write(&bytes);
+                            self.write_mouse(&bytes);
                         }
                     }
                 }

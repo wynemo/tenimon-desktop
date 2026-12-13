@@ -257,6 +257,8 @@ Linux 不引入 GPUI、Vulkan 或新版 glibc 要求。上述兼容路径和验�
 
 应用启用终端鼠标上报时，普通右键按下和松开转发给应用（例如 Herdr 的右键菜单）；按住 **Shift + 右键** 打开 Tenimon 的 Copy / Paste 菜单。
 
+macOS 和 Linux 在检测到本地 PTY 前台进程组变化时关闭上一组遗留的鼠标上报。Windows 内置 SSH 在接收首段直连输出前清除本地控制台遗留的鼠标模式。新程序仍可主动开启上报。同一 SSH 连接内的远端程序切换不会改变本地进程组。若远端程序异常退出后移动鼠标仍出现坐标，按住 Shift 暂停上报，在远端 shell 执行 `printf '\033[?1000l\033[?1002l\033[?1003l\033[?1006l'`。
+
 Windows 内置 SSH 在进入认证和终端转发时清除继承的 Win32 `ENABLE_MOUSE_INPUT`，避免关闭 Quick Edit 后由 ConPTY 自动发出 `1003/1006` 指令，使普通 SSH shell 意外接管选字和右键。远端程序主动发送的 VT 鼠标模式指令仍正常处理；SSH 退出时恢复父 shell 的原始控制台模式。默认 INFO 日志中的 `SSH console input configured ...` 记录输入模式及 `mouse_input=false`，无需开启 DEBUG 即可确认这一初始化步骤。
 
 终端程序开启鼠标模式时，普通鼠标操作发送给程序；按住 **Shift** 拖动可选择文字。选择也支持滚动历史中的内容。

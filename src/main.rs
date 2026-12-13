@@ -143,6 +143,8 @@ struct TerminalSession {
     parser: Processor,
     graphics: kitty::Graphics,
     mouse_modes: mouse::MouseModes,
+    #[cfg(unix)]
+    mouse_group: Option<i32>,
     mouse_wheel: mouse::Wheel,
     output: mpsc::Receiver<TerminalOutput>,
     reported_directory: Option<Option<std::path::PathBuf>>,
@@ -362,6 +364,8 @@ impl TerminalSession {
             parser: Processor::new(),
             graphics: kitty::Graphics::new(graphics_enabled, repaint.clone()),
             mouse_modes: mouse::MouseModes::default(),
+            #[cfg(unix)]
+            mouse_group: None,
             mouse_wheel: mouse::Wheel::default(),
             output,
             reported_directory: None,
@@ -480,7 +484,40 @@ impl TerminalSession {
             self.selecting = false;
         }
     }
+    fn reset_mouse_reporting(&mut self) {
+        // Keep synthetic mode changes out of the live stream parser, which
+        // may be in the middle of a control sequence.
+        let reset = b"\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l";
+        let mut parser: Processor = Processor::new();
+        parser.advance(&mut self.term, reset);
+        self.mouse_modes = mouse::MouseModes::default();
+        self.mouse_wheel.reset();
+    }
+
+    #[cfg(unix)]
+    fn check_mouse_group(&mut self) {
+        if !self.term.mode().intersects(TermMode::MOUSE_MODE) {
+            self.mouse_group = None;
+            return;
+        }
+        if let Some(group) = self.foreground_group() {
+            if self.mouse_group.replace(group).is_some_and(|old| old != group) {
+                tracing::info!(target: "tenimon::mouse", session_id = %self.log_id,
+                    "Clearing mouse reporting after foreground job change");
+                self.reset_mouse_reporting();
+                self.mouse_group = None;
+            }
+        }
+    }
+
     fn write_mouse(&mut self, report: &[u8]) {
+        #[cfg(unix)]
+        {
+            self.check_mouse_group();
+            if !self.term.mode().intersects(TermMode::MOUSE_MODE) {
+                return;
+            }
+        }
         tracing::trace!(target: "tenimon::mouse",
             "send protocol={:?} cols={} rows={} hex={}",
             self.mouse_modes.protocol(*self.term.mode()),
@@ -682,6 +719,8 @@ fn terminal_colors(cell: &Cell, theme: ThemeMode) -> (Rgba, Rgba) {
 
 impl TerminalSession {
     fn poll(&mut self, theme: ThemeMode) -> bool {
+        #[cfg(unix)]
+        self.check_mouse_group();
         // VTE relies on its caller to expire synchronized updates. A client
         // waiting for a buffered terminal query must not stall the pane forever.
         if self
@@ -754,6 +793,10 @@ impl TerminalSession {
                 wake_ui();
             }
         }
+        #[cfg(unix)]
+        if self.mouse_group.is_none() && self.term.mode().intersects(TermMode::MOUSE_MODE) {
+            self.mouse_group = self.foreground_group();
+        }
         #[cfg(windows)]
         while !self.graphics.busy() {
             let Ok(request) = self.clipboard_requests.try_recv() else {
@@ -761,6 +804,7 @@ impl TerminalSession {
             };
             if request.direct {
                 if !request.bytes.is_empty() && self.direct_ssh_graphics.is_none() {
+                    self.reset_mouse_reporting();
                     self.direct_ssh_graphics = Some(self.graphics.enabled);
                     self.graphics.enabled = true;
                 }
