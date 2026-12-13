@@ -144,7 +144,8 @@ pub(super) async fn unlock(
     let pair = native_pty_system().openpty(size)?;
     let fd = pair.master.as_raw_fd().context("Cannot open unlock PTY")?;
     configure_pty(fd)?;
-    let fd = AsyncFd::new(fd)?;
+    // SAFETY: pair.master owns this PTY descriptor and outlives the registration.
+    let fd = unsafe { AsyncFd::register(fd) }?;
     let mut command = CommandBuilder::new(std::env::current_exe()?);
     command.arg("--internal-unlock-screen");
     for (key, value) in crate::logging::child_environment() {
@@ -226,7 +227,8 @@ pub(super) async fn session(
     let pair = native_pty_system().openpty(size)?;
     let fd = pair.master.as_raw_fd().context("Cannot open capture PTY")?;
     configure_pty(fd)?;
-    let fd = AsyncFd::new(fd)?;
+    // SAFETY: pair.master owns this PTY descriptor and outlives the registration.
+    let fd = unsafe { AsyncFd::register(fd) }?;
     let child = pair.slave.spawn_command(capture_command(options, desktop.as_ref().map(|d| d.id()).transpose()?)?)?;
     drop(pair.slave);
     eprintln!("Tenimon viewer connected.");

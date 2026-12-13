@@ -142,7 +142,7 @@ impl CookiePersistence {
         // Finish any periodic request before closing its native controller.
         // Queued checkpoints see retiring=true and simply clear this flag.
         while self.checkpoint_pending.get() {
-            gpui::Timer::after(Duration::from_millis(25)).await;
+            self.executor.scheduler_executor().timer(Duration::from_millis(25)).await;
         }
         self.snapshot().await
     }
@@ -171,7 +171,7 @@ impl CookiePersistence {
                     .context("WebView2 cookie callback was cancelled")?
             },
             async {
-                gpui::Timer::after(Duration::from_secs(3)).await;
+                self.executor.scheduler_executor().timer(Duration::from_secs(3)).await;
                 Err(anyhow::anyhow!(
                     "Timed out reading WebView2 session cookies"
                 ))

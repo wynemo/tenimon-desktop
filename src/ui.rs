@@ -11,16 +11,16 @@ use super::*;
 #[cfg(windows)]
 use anyhow::Context;
 use gpui::{
-    App, Application, Bounds, ContentMask, Context as ViewContext, ElementInputHandler,
+    App, Bounds, ContentMask, Context as ViewContext, ElementInputHandler,
     EntityInputHandler, FocusHandle, Focusable, KeyDownEvent, Modifiers, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point as UiPoint, ScrollDelta,
-    ScrollWheelEvent, SharedString, TextRun, UTF16Selection, Window, WindowBounds, WindowOptions,
+    ScrollEvent, SharedString, TextRun, UTF16Selection, Window, WindowBounds, WindowOptions,
     canvas, div, fill, point, prelude::*, px, rems, size,
 };
 use gpui_component::{
     Icon, IconName, IndexPath, Root, Selectable, Sizable,
     button::{Button, ButtonVariants},
-    input::{Input, InputEvent, InputState, NumberInput, NumberInputEvent, StepAction},
+    input::{Input, InputEvent, InputState, Textarea, TextareaState, NumberInput, NumberInputEvent, StepAction},
     select::{SearchableVec, Select, SelectEvent, SelectItem, SelectState},
     switch::Switch,
     tooltip::Tooltip,
@@ -229,6 +229,7 @@ fn install_native_menus(cx: &mut App) {
     ]);
     cx.set_menus(vec![
         NativeMenu {
+            disabled: false,
             name: "Tenimon".into(),
             items: vec![
                 Item::action("About Tenimon", ShowAbout),
@@ -241,6 +242,7 @@ fn install_native_menus(cx: &mut App) {
             ],
         },
         NativeMenu {
+            disabled: false,
             name: "Pane".into(),
             items: vec![
                 Item::action("Split Right", SplitRight),
@@ -250,6 +252,7 @@ fn install_native_menus(cx: &mut App) {
             ],
         },
         NativeMenu {
+            disabled: false,
             name: "Sharing".into(),
             items: vec![
                 Item::action("Connect to Tenimon…", ConnectShare),
@@ -262,6 +265,7 @@ fn install_native_menus(cx: &mut App) {
             ],
         },
         NativeMenu {
+            disabled: false,
             name: "Tools".into(),
             items: vec![Item::action("Open Log File", OpenLog)],
         },
@@ -297,10 +301,10 @@ impl TerminalUi {
             .app
             .split_pane(SplitDirection::Down));
         handle!(ClosePane, |this: &mut Self, _, _| this.close_pane());
-        handle!(Reconnect, |this: &mut Self, window: &mut Window, _| {
+        handle!(Reconnect, |this: &mut Self, window: &mut Window, cx: &mut ViewContext<Self>| {
             if this.app.tabs[this.app.active].focused().is_direct_share() {
                 this.app.reconnect_share();
-                this.focus.focus(window);
+                this.focus.focus(window, cx);
             }
         });
         handle!(ConnectShare, |this: &mut Self, window, cx| this
@@ -460,7 +464,7 @@ pub(super) struct TerminalUi {
     graphics_images: Vec<Arc<gpui::RenderImage>>,
     focus: FocusHandle,
     files_focus: FocusHandle,
-    git_message: gpui::Entity<InputState>,
+    git_message: gpui::Entity<TextareaState>,
     git_message_repo: Option<crate::git::RepoKey>,
     git_message_synced: String,
     viewer_request: Option<uuid::Uuid>,
@@ -506,7 +510,7 @@ pub(super) struct TerminalUi {
     shell_program: gpui::Entity<InputState>,
     shell_arguments: gpui::Entity<InputState>,
     shell_arguments_error: Option<String>,
-    shell_environment: gpui::Entity<InputState>,
+    shell_environment: gpui::Entity<TextareaState>,
     shell_environment_error: Option<String>,
     _settings_subscriptions: Vec<gpui::Subscription>,
     menu: Option<Menu>,
@@ -532,7 +536,7 @@ impl TerminalUi {
             }
         }
         let focus = cx.focus_handle();
-        focus.focus(window);
+        focus.focus(window, cx);
         #[cfg(windows)]
         {
             let view = cx.weak_entity();
@@ -564,7 +568,7 @@ impl TerminalUi {
                         let _ = UI_WAKE.1.recv().await;
                     },
                     async {
-                        gpui::Timer::after(Duration::from_millis(500)).await;
+                        cx.background_executor().timer(Duration::from_millis(500)).await;
                     },
                 )
                 .await;
@@ -604,17 +608,13 @@ impl TerminalUi {
             InputState::new(window, cx).default_value(app.shell_settings.arguments.clone())
         });
         let shell_environment = cx.new(|cx| {
-            InputState::new(window, cx)
-                .multi_line(true)
+            TextareaState::new(window, cx)
                 .rows(4)
-                // gpui-component 0.5 reuses the full placeholder run length for
-                // each line; a multiline placeholder panics in Windows DirectWrite.
                 .placeholder("NAME=value")
                 .default_value(app.shell_settings.environment.clone())
         });
         let git_message = cx.new(|cx| {
-            InputState::new(window, cx)
-                .multi_line(true)
+            TextareaState::new(window, cx)
                 .rows(3)
                 .placeholder("Commit summary, then optional description…")
         });
@@ -677,7 +677,7 @@ impl TerminalUi {
                     *draft = input.read(cx).value().to_string();
                     if matches!(event, InputEvent::PressEnter { .. }) {
                         this.app.finish_rename_tab();
-                        this.focus.focus(window);
+                        this.focus.focus(window, cx);
                     }
                     cx.notify();
                 }
@@ -864,7 +864,7 @@ impl TerminalUi {
             }
         }
         cx.spawn(async move |_, cx| {
-            browser::finish_shutdown().await;
+            browser::finish_shutdown(cx.background_executor()).await;
             let _ = cx.update(|cx| cx.quit());
         })
         .detach();
@@ -1029,11 +1029,11 @@ impl TerminalUi {
                 }
                 Err(error) => self.show_transient_error(format!("{error:#}"), cx),
             }
-            self.focus.focus(window);
+            self.focus.focus(window, cx);
             return;
         }
         self.app.connect_share();
-        self.focus.focus(window);
+        self.focus.focus(window, cx);
     }
 
     fn blocked(&self) -> bool {
@@ -1299,7 +1299,7 @@ impl TerminalUi {
                 self.app.rename_tab = None;
                 self.app.share_address = None;
                 self.menu = None;
-                self.focus.focus(window);
+                self.focus.focus(window, cx);
                 cx.notify();
                 cx.stop_propagation();
             }
@@ -1484,7 +1484,7 @@ impl TerminalUi {
         let Some(geo) = self.hit(event.position) else {
             return;
         };
-        self.focus.focus(window);
+        self.focus.focus(window, cx);
         self.app.tabs[self.app.active].select(geo.index);
         if !geo.terminal.contains(&event.position) {
             cx.notify();
@@ -1695,7 +1695,7 @@ impl TerminalUi {
         pane.mouse_button = None;
         cx.notify();
     }
-    fn scroll(&mut self, event: &ScrollWheelEvent, _: &mut Window, cx: &mut ViewContext<Self>) {
+    fn scroll(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut ViewContext<Self>) {
         if self.blocked() {
             return;
         }
@@ -1895,7 +1895,7 @@ fn paint_text(
                 .text_system()
                 .shape_line(text.to_owned().into(), px(fitted_size), &runs, None);
     }
-    if let Err(error) = line.paint(origin, height, window, cx) {
+    if let Err(error) = line.paint(origin, height, gpui::TextAlign::Left, None, window, cx) {
         tracing::warn!(%error,"Text painting failed");
     }
 }
@@ -2064,26 +2064,24 @@ fn paint_graphics(pane: &TerminalSession, rect: Rect, above_text: bool, window: 
         let [u0, v0, u1, v1] = draw.uv.map(f64::from);
         let source_width = width / (u1 - u0);
         let source_height = height / (v1 - v0);
-        let scaled = |value: f64| gpui::ScaledPixels::from(value as f32);
-        // Keep the snapped edges in device pixels through sprite creation.
+        // GPUI snaps both visible edges to device pixels before sampling the image.
         let image_bounds = Bounds::new(
             point(
-                scaled(left - u0 * source_width),
-                scaled(top - v0 * source_height),
+                logical(left - u0 * source_width),
+                logical(top - v0 * source_height),
             ),
-            size(scaled(source_width), scaled(source_height)),
+            size(logical(source_width), logical(source_height)),
         );
-        window.with_content_mask(Some(ContentMask { bounds }), |window| {
-            if let Err(error) = window.paint_image_with_scaled_bounds(
-                image_bounds,
-                Default::default(),
-                draw.picture.render.clone(),
-                0,
-                false,
-            ) {
-                tracing::warn!(%error, "Could not paint Kitty image");
-            }
-        });
+        if let Err(error) = window.paint_image(
+            bounds,
+            image_bounds,
+            Default::default(),
+            draw.picture.render.clone(),
+            0,
+            false,
+        ) {
+            tracing::warn!(%error, "Could not paint Kitty image");
+        }
     }
 }
 
@@ -2583,9 +2581,9 @@ impl Render for TerminalUi {
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.app.toggle_files();
                     if this.app.files_settings.visible {
-                        this.files_focus.focus(window);
+                        this.files_focus.focus(window, cx);
                     } else {
-                        this.focus.focus(window);
+                        this.focus.focus(window, cx);
                     }
                     cx.stop_propagation();
                     cx.notify();
@@ -2621,7 +2619,7 @@ impl Render for TerminalUi {
                             this.workspace_context = None;
                             this.tab_context = Some(tab_id);
                             this.context_anchor = event.position;
-                            this.focus.focus(window);
+                            this.focus.focus(window, cx);
                             cx.stop_propagation();
                             cx.notify();
                         }),
@@ -2651,7 +2649,7 @@ impl Render for TerminalUi {
                         div()
                             .id("select-tab")
                             .h_full()
-                            .flex_grow()
+                            .flex_grow(1.)
                             .pl(px(12.))
                             .pr(px(6.))
                             .flex()
@@ -2729,7 +2727,7 @@ impl Render for TerminalUi {
                 tab_drop_target(last.id, false, theme, cx)
                     .h(px(TAB_HEIGHT))
                     .flex()
-                    .flex_grow()
+                    .flex_grow(1.)
                     .flex_shrink_0()
                     .border_l_2()
                     .child(
@@ -2757,7 +2755,7 @@ impl Render for TerminalUi {
                         cx.listener(|this, event: &MouseDownEvent, window, cx| {
                             if event.click_count == 2 {
                                 this.new_tab(cx);
-                                this.focus.focus(window);
+                                this.focus.focus(window, cx);
                                 cx.stop_propagation();
                                 cx.notify();
                             }
@@ -2856,7 +2854,7 @@ impl Render for TerminalUi {
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_mouse_up_out(MouseButton::Right, cx.listener(Self::mouse_up))
             .on_mouse_up_out(MouseButton::Middle, cx.listener(Self::mouse_up))
-            .on_scroll_wheel(cx.listener(Self::scroll))
+            .on_scroll(cx.listener(Self::scroll))
             .child(
                 gpui::AnyView::from(self.terminal_canvas.clone()).cached({
                     let mut style = gpui::StyleRefinement::default();
@@ -2964,7 +2962,7 @@ impl Render for TerminalUi {
                 .child(
                     self.menu_button("new-workspace", "+", cx, |this, window, cx| {
                         this.app.new_workspace();
-                        this.focus.focus(window);
+                        this.focus.focus(window, cx);
                         cx.notify();
                     }),
                 ),
@@ -3057,7 +3055,7 @@ impl Render for TerminalUi {
                         .child(Icon::new(IconName::Close).size(px(14.)))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.app.close_workspace(id);
-                            this.focus.focus(window);
+                            this.focus.focus(window, cx);
                             cx.stop_propagation();
                             cx.notify();
                         })),
@@ -3083,7 +3081,7 @@ impl Render for TerminalUi {
                                 .unwrap_or(index);
                             this.select_tab(index, cx);
                         }
-                        this.focus.focus(window);
+                        this.focus.focus(window, cx);
                         cx.notify();
                     }))
                     .on_mouse_down(
@@ -3095,7 +3093,7 @@ impl Render for TerminalUi {
                             this.tab_context = None;
                             this.workspace_context = Some(id);
                             this.context_anchor = event.position;
-                            this.focus.focus(window);
+                            this.focus.focus(window, cx);
                             cx.stop_propagation();
                             cx.notify();
                         }),
@@ -3230,10 +3228,10 @@ impl Render for TerminalUi {
                         "reconnect-tenimon",
                         "Reconnect",
                         cx,
-                        |this, window, _| {
+                        |this, window, cx| {
                             this.menu = None;
                             this.app.reconnect_share();
-                            this.focus.focus(window);
+                            this.focus.focus(window, cx);
                         },
                     ));
                 }
@@ -3382,10 +3380,10 @@ impl Render for TerminalUi {
                         "close-workspace",
                         "Close Workspace",
                         cx,
-                        move |this, window, _| {
+                        move |this, window, cx| {
                             this.workspace_context = None;
                             this.app.close_workspace(id);
-                            this.focus.focus(window);
+                            this.focus.focus(window, cx);
                         },
                     ));
             } else if let Some(tab_id) = self.tab_context {
@@ -3410,14 +3408,14 @@ impl Render for TerminalUi {
                     "close-tab",
                     "Close Tab",
                     cx,
-                    move |this, window, _| {
+                    move |this, window, cx| {
                         this.workspace_context = None;
                         this.tab_context = None;
                         if let Some(index) = this.app.tabs.iter().position(|tab| tab.id == tab_id) {
                             this.app.close_tab(index);
                         }
                         this.hover = None;
-                        this.focus.focus(window);
+                        this.focus.focus(window, cx);
                     },
                 ));
             } else {
@@ -3427,10 +3425,10 @@ impl Render for TerminalUi {
                         "Copy",
                         can_copy,
                         cx,
-                        |this, window, _| {
+                        |this, window, cx| {
                             this.session().copy_selection();
                             this.context_menu = false;
-                            this.focus.focus(window);
+                            this.focus.focus(window, cx);
                         },
                     ))
                     .child(self.menu_button_enabled(
@@ -3438,10 +3436,10 @@ impl Render for TerminalUi {
                         "Paste",
                         can_paste,
                         cx,
-                        |this, window, _| {
+                        |this, window, cx| {
                             this.session().paste();
                             this.context_menu = false;
-                            this.focus.focus(window);
+                            this.focus.focus(window, cx);
                         },
                     ));
             }
@@ -3452,7 +3450,7 @@ impl Render for TerminalUi {
                 this.context_menu = false;
                 this.workspace_context = None;
                 this.tab_context = None;
-                this.focus.focus(window);
+                this.focus.focus(window, cx);
                 cx.stop_propagation();
                 cx.notify();
             };
@@ -3499,7 +3497,7 @@ impl Render for TerminalUi {
                             .label("Cancel")
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.app.share_address = None;
-                                this.focus.focus(window);
+                                this.focus.focus(window, cx);
                                 cx.notify();
                             })),
                     )
@@ -3815,14 +3813,14 @@ impl Render for TerminalUi {
                     div()
                         .flex()
                         .gap(px(8.))
-                        .child(self.button("save-tab-name", "Save", cx, |this, window, _| {
+                        .child(self.button("save-tab-name", "Save", cx, |this, window, cx| {
                             this.app.finish_rename_tab();
-                            this.focus.focus(window);
+                            this.focus.focus(window, cx);
                         }))
                         .child(
-                            self.button("cancel-tab-name", "Cancel", cx, |this, window, _| {
+                            self.button("cancel-tab-name", "Cancel", cx, |this, window, cx| {
                                 this.app.rename_tab = None;
-                                this.focus.focus(window);
+                                this.focus.focus(window, cx);
                             }),
                         ),
                 );
@@ -3840,7 +3838,7 @@ impl Render for TerminalUi {
                         MouseButton::Left,
                         cx.listener(|this, _, window, cx| {
                             this.app.rename_tab = None;
-                            this.focus.focus(window);
+                            this.focus.focus(window, cx);
                             cx.notify();
                         }),
                     )
@@ -3901,7 +3899,7 @@ impl TerminalUi {
     fn show_transient_error(&mut self, message: String, cx: &mut ViewContext<Self>) {
         self.app.error = Some(message.clone());
         self.error_dismissal = Some(cx.spawn(async move |this, cx| {
-            gpui::Timer::after(Duration::from_secs(5)).await;
+            cx.background_executor().timer(Duration::from_secs(5)).await;
             let _ = this.update(cx, |this, cx| {
                 if this.app.error.as_ref() == Some(&message) {
                     this.app.error = None;
@@ -4331,7 +4329,7 @@ impl TerminalUi {
                     ))
                     .child(
                         div().w(px(320.)).child(
-                            Input::new(&self.shell_environment).small().h(px(100.)),
+                            Textarea::new(&self.shell_environment).small().h(px(100.)),
                         ).when_some(self.shell_environment_error.clone(), |element, error| {
                             element.child(div().mt(px(4.)).text_color(gpui::rgb(0xd14343)).child(error))
                         }),
@@ -4889,7 +4887,7 @@ impl TerminalUi {
         }
         let owner = terminal.clone();
         let bounds = Bounds::centered(None, size(px(900.), px(640.)), cx);
-        match cx.open_window(
+        let opened = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 window_min_size: Some(size(px(760.), px(480.))),
@@ -4915,10 +4913,15 @@ impl TerminalUi {
                 });
                 cx.new(|cx| Root::new(view, window, cx))
             },
-        ) {
-            Ok(handle) => owner.update(cx, |terminal, _| terminal.settings_window = Some(handle)),
-            Err(error) => tracing::error!(%error, "Could not open Settings window"),
-        }
+        );
+        cx.spawn(async move |cx| {
+            let result = opened.await;
+            cx.update(|cx| match result {
+                Ok(handle) => owner.update(cx, |terminal, _| terminal.settings_window = Some(handle)),
+                Err(error) => tracing::error!(%error, "Could not open Settings window"),
+            });
+        })
+        .detach();
     }
 
     fn open_about_window(terminal: gpui::Entity<Self>, cx: &mut App) {
@@ -4933,7 +4936,7 @@ impl TerminalUi {
         }
         let owner = terminal.clone();
         let bounds = Bounds::centered(None, size(px(360.), px(460.)), cx);
-        match cx.open_window(
+        let opened = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(gpui::TitlebarOptions {
@@ -4951,10 +4954,15 @@ impl TerminalUi {
                     _subscription: cx.observe(&terminal, |_, _, cx| cx.notify()),
                 })
             },
-        ) {
-            Ok(handle) => owner.update(cx, |terminal, _| terminal.about_window = Some(handle)),
-            Err(error) => tracing::error!(%error, "Could not open About window"),
-        }
+        );
+        cx.spawn(async move |cx| {
+            let result = opened.await;
+            cx.update(|cx| match result {
+                Ok(handle) => owner.update(cx, |terminal, _| terminal.about_window = Some(handle)),
+                Err(error) => tracing::error!(%error, "Could not open About window"),
+            });
+        })
+        .detach();
     }
 
     fn about_button(
@@ -5280,7 +5288,7 @@ impl gpui::AssetSource for UiAssets {
 pub(super) fn run(app: TerminalApp) -> Result<()> {
     let result = std::rc::Rc::new(std::cell::RefCell::new(Ok(())));
     let outcome = result.clone();
-    Application::new()
+    gpui_platform::application()
         .with_assets(UiAssets)
         .run(move |cx: &mut App| {
             gpui_component::init(cx);
@@ -5319,19 +5327,25 @@ pub(super) fn run(app: TerminalApp) -> Result<()> {
                     cx.new(|cx| Root::new(view, window, cx))
                 },
             );
-            if let Err(error) = opened {
-                *outcome.borrow_mut() = Err(error);
-                cx.quit();
-                return;
-            }
-            tracing::info!(renderer = "GPUI", "GPUI window initialized");
-            cx.on_window_closed(|cx| {
-                if cx.windows().is_empty() {
-                    cx.quit();
-                }
+            cx.spawn(async move |cx| {
+                let result = opened.await;
+                cx.update(|cx| {
+                    if let Err(error) = result {
+                        *outcome.borrow_mut() = Err(error);
+                        cx.quit();
+                        return;
+                    }
+                    tracing::info!(renderer = "GPUI", "GPUI window initialized");
+                    cx.on_window_closed(|cx, _| {
+                        if cx.windows().is_empty() {
+                            cx.quit();
+                        }
+                    })
+                    .detach();
+                    cx.activate(true);
+                });
             })
             .detach();
-            cx.activate(true);
         });
     std::mem::replace(&mut *result.borrow_mut(), Ok(()))
 }

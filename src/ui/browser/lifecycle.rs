@@ -71,7 +71,7 @@ impl Drop for BrowserProcess {
     }
 }
 
-pub(super) async fn finish_shutdown() {
+pub(super) async fn finish_shutdown(executor: &gpui::BackgroundExecutor) {
     let started = std::time::Instant::now();
     // Keep the ordinary Windows message loop running. Blocking inside GPUI's
     // quit callback would prevent WebView2's COM completion callbacks running.
@@ -86,7 +86,7 @@ pub(super) async fn finish_shutdown() {
             );
             return;
         }
-        gpui::Timer::after(Duration::from_millis(25)).await;
+        executor.timer(Duration::from_millis(25)).await;
     }
     PROCESSES.with_borrow_mut(Vec::clear);
     tracing::info!("WebView2 shutdown completed");

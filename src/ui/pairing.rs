@@ -54,7 +54,7 @@ impl TerminalUi {
             size(px(360.), px(460.))
         };
         let bounds = Bounds::centered(None, dimensions, cx);
-        match cx.open_window(
+        let opened = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(gpui::TitlebarOptions {
@@ -94,16 +94,21 @@ impl TerminalUi {
                 });
                 cx.new(|cx| Root::new(view, window, cx))
             },
-        ) {
-            Ok(handle) => owner.update(cx, |terminal, _| {
-                if devices {
-                    terminal.paired_devices_window = Some(handle);
-                } else {
-                    terminal.pairing_window = Some(handle);
-                }
-            }),
-            Err(error) => tracing::error!(%error, "Could not open sharing window"),
-        }
+        );
+        cx.spawn(async move |cx| {
+            let result = opened.await;
+            cx.update(|cx| match result {
+                Ok(handle) => owner.update(cx, |terminal, _| {
+                    if devices {
+                        terminal.paired_devices_window = Some(handle);
+                    } else {
+                        terminal.pairing_window = Some(handle);
+                    }
+                }),
+                Err(error) => tracing::error!(%error, "Could not open sharing window"),
+            });
+        })
+        .detach();
     }
 
     pub(super) fn pairing_panel(

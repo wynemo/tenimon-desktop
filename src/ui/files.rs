@@ -38,7 +38,7 @@ impl TerminalUi {
                 if state.preview_path.is_some() {
                     state.back();
                 } else {
-                    self.focus.focus(window);
+                    self.focus.focus(window, cx);
                 }
             }
             "up" | "down" if state.preview_path.is_none() => {
@@ -146,7 +146,7 @@ impl TerminalUi {
                         .collect::<Vec<_>>()
                 }),
             )
-            .track_scroll(state.preview_scroll.clone())
+            .track_scroll(&state.preview_scroll)
             .flex_1()
             .min_h_0()
             .into_any_element()
@@ -236,7 +236,7 @@ impl TerminalUi {
                         .collect::<Vec<_>>()
                 }),
             )
-            .track_scroll(state.scroll.clone())
+            .track_scroll(&state.scroll)
             .flex_1()
             .min_h_0()
             .into_any_element()
@@ -256,7 +256,7 @@ impl TerminalUi {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| {
-                    this.files_focus.focus(window);
+                    this.files_focus.focus(window, cx);
                     this.session().ime_preedit.clear();
                     cx.stop_propagation();
                 }),
@@ -289,7 +289,7 @@ impl TerminalUi {
                                 })
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.app.tabs[this.app.active].files.back();
-                                    this.files_focus.focus(window);
+                                    this.files_focus.focus(window, cx);
                                     cx.stop_propagation();
                                     cx.notify();
                                 })),

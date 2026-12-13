@@ -43,7 +43,7 @@ tracing-appender = "0.2"
 time = "0.3"
 russh = { version = "0.64.1", default-features = false, features = ["ring", "rsa"] }
 russh-sftp = "3.0.1"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "process", "signal", "sync", "time"] }
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net", "io-util", "process", "signal", "sync", "time"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 tokio-socks = "0.5"
 socket2 = "0.6"
@@ -66,9 +66,10 @@ vt100 = "0.18.1"
 rcgen = { version = "0.14.10", default-features = false, features = ["ring"] }
 
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]
-gpui = { version = "=0.2.2", default-features = false, features = ["font-kit", "windows-manifest", "runtime_shaders"] }
-gpui-component = "=0.5.0"
-gpui-component-assets = "=0.5.0"
+gpui = { version = "=0.3.0", default-features = false, features = ["windows-manifest"] }
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit", "runtime_shaders"] }
+gpui-component = { features = ["tree-sitter"], git = "https://github.com/longbridge/gpui-component.git", rev = "2498a580e790e4d5efc144e5d1bcb4b98efc6a13" }
+gpui-component-assets = { package = "gpui-kit-assets", git = "https://github.com/longbridge/gpui-component.git", rev = "2498a580e790e4d5efc144e5d1bcb4b98efc6a13" }
 async-channel = "2"
 futures-lite = "2"
 
@@ -106,7 +107,11 @@ webview2-com = "0.39.1"
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi"] }
 
 [patch.crates-io]
-gpui = { git = "https://github.com/wynemo/tenimon-gpui.git", rev = "659b145a543d6f0a3d8d0ce39299a2e597772755" }
+gpui = { git = "https://github.com/wynemo/tenimon-gpui.git", rev = "cd7aa2399520d2661fd556f44b301580b063127a" }
+gpui_platform_macos = { git = "https://github.com/wynemo/tenimon-gpui.git", rev = "cd7aa2399520d2661fd556f44b301580b063127a" }
+gpui_platform_windows = { git = "https://github.com/wynemo/tenimon-gpui.git", rev = "cd7aa2399520d2661fd556f44b301580b063127a" }
+gpui_platform_apple = { git = "https://github.com/wynemo/tenimon-gpui.git", rev = "cd7aa2399520d2661fd556f44b301580b063127a" }
+gpui_renderer_d3d11 = { git = "https://github.com/wynemo/tenimon-gpui.git", rev = "cd7aa2399520d2661fd556f44b301580b063127a" }
 alacritty_terminal = { path = "vendor/alacritty_terminal" }
 eframe = { path = "vendor/eframe" }
 egui-winit = { path = "vendor/egui-winit" }

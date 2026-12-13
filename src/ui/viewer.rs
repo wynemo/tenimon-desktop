@@ -168,9 +168,9 @@ impl ViewerData {
             other => other,
         };
         let mut syntax = SyntaxHighlighter::new(language);
-        syntax.update(None, &Rope::from(source));
+        syntax.update(None, &Rope::from(source), None);
         let mut syntax_old = SyntaxHighlighter::new(language);
-        syntax_old.update(None, &Rope::from(old_source));
+        syntax_old.update(None, &Rope::from(old_source), None);
         Self {
             id,
             rows,
@@ -192,7 +192,7 @@ impl ViewerData {
         let styles = syntax
             .styles(
                 &(row.offset..row.offset + row.text.len()),
-                &cx.theme().highlight_theme,
+                cx.theme().highlight_theme.as_ref(),
             )
             .into_iter()
             .map(|(range, style)| ((range.start - row.offset)..(range.end - row.offset), style));
@@ -214,7 +214,7 @@ impl TerminalUi {
             settings::FilesPanelMode::Git => self.app.git.back(),
             settings::FilesPanelMode::Files => self.app.tabs[self.app.active].files.back(),
         }
-        self.files_focus.focus(window);
+        self.files_focus.focus(window, cx);
         cx.notify();
     }
     fn viewer_number(number: Option<usize>, theme: ThemeMode) -> gpui::Div {
@@ -414,7 +414,7 @@ impl TerminalUi {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| {
-                    this.files_focus.focus(window);
+                    this.files_focus.focus(window, cx);
                     cx.stop_propagation();
                 }),
             )
@@ -557,7 +557,7 @@ impl TerminalUi {
                 )
                 .w(px(width))
                 .h_full()
-                .track_scroll(self.viewer_scroll.clone());
+                .track_scroll(&self.viewer_scroll);
                 // Nested scroll containers must not translate wheel input from
                 // the other axis: a vertical wheel used to move both the list
                 // down and the surrounding horizontal viewport sideways.

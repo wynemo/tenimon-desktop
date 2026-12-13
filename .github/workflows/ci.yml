@@ -46,7 +46,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.99.1
+          toolchain: 1.100.1
           targets: ${{ matrix.target }}
 
       - uses: actions/setup-python@v7
@@ -63,9 +63,9 @@ jobs:
             ~/.cargo/git
             target/release
             target/${{ matrix.target }}/release
-          key: release-v2-${{ matrix.runner }}-${{ matrix.target }}-rust-1.99.1-${{ hashFiles('Cargo.lock', '**/Cargo.toml', 'vendor/**', '.cargo/**', '.github/workflows/ci.yml') }}
+          key: release-v2-${{ matrix.runner }}-${{ matrix.target }}-rust-1.100.1-${{ hashFiles('Cargo.lock', '**/Cargo.toml', 'vendor/**', '.cargo/**', '.github/workflows/ci.yml') }}
           restore-keys: |
-            release-v2-${{ matrix.runner }}-${{ matrix.target }}-rust-1.99.1-
+            release-v2-${{ matrix.runner }}-${{ matrix.target }}-rust-1.100.1-
             release-v1-${{ matrix.runner }}-${{ matrix.target }}-
 
       # Cargo uses source mtimes for local crates. Restore them only when the
@@ -176,8 +176,8 @@ jobs:
             ~/.cache/tenimon-linux
             target/x86_64-unknown-linux-gnu
             target/release
-          key: linux-centos7-rust-1.99.1-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'scripts/build_linux.sh') }}
-          restore-keys: linux-centos7-rust-1.99.1-
+          key: linux-centos7-rust-1.100.1-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'scripts/build_linux.sh') }}
+          restore-keys: linux-centos7-rust-1.100.1-
 
       - uses: actions/setup-go@v6
         with:
@@ -202,7 +202,7 @@ jobs:
             -e TENIMON_BUILD_REV \
             -e CARGO_HOME=/ci-cache/cargo \
             -e RUSTUP_HOME=/ci-cache/rustup \
-            -e RUST_TOOLCHAIN=1.99.1 \
+            -e RUST_TOOLCHAIN=1.100.1 \
             -e CARGO_PROFILE_RELEASE_DEBUG \
             quay.io/pypa/manylinux2014_x86_64 \
             bash /work/scripts/build_linux.sh build

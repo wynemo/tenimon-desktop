@@ -53,7 +53,7 @@ impl TerminalUi {
                 if self.app.git.selected.is_some() {
                     self.app.git.back();
                 } else {
-                    self.focus.focus(window);
+                    self.focus.focus(window, cx);
                 }
             }
             "up" | "down" if self.app.git.selected.is_none() => {
@@ -247,12 +247,12 @@ impl TerminalUi {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
-                    this.files_focus.focus(window);
+                    this.files_focus.focus(window, cx);
                     cx.stop_propagation();
                 }
             }))
             .child(status)
-            .child(Input::new(&self.git_message).small().h(px(72.)))
+            .child(Textarea::new(&self.git_message).small().h(px(72.)))
             .child(self.git_action_button(
                 "git-commit",
                 "Commit staged",
@@ -381,7 +381,7 @@ impl TerminalUi {
                             .collect::<Vec<_>>()
                     }),
                 )
-                .track_scroll(self.app.git.history_scroll.clone())
+                .track_scroll(&self.app.git.history_scroll)
                 .flex_1()
                 .min_h_0(),
             );
@@ -425,7 +425,7 @@ impl TerminalUi {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| {
-                    this.files_focus.focus(window);
+                    this.files_focus.focus(window, cx);
                     this.session().ime_preedit.clear();
                     cx.stop_propagation();
                 }),
@@ -676,7 +676,7 @@ impl TerminalUi {
                             .collect::<Vec<_>>()
                     }),
                 )
-                .track_scroll(self.app.git.scroll.clone())
+                .track_scroll(&self.app.git.scroll)
                 .w_full()
                 .px(px(8.))
                 .flex_1()

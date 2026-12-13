@@ -1,6 +1,6 @@
 # Tenimon 技术与详细使用说明
 
-Rust 原生终端，Windows / macOS 使用 GPUI 0.2.2，Linux 保留原有 egui / eframe / OpenGL 界面后端，使用 `alacritty_terminal` 解析终端协议、`portable-pty` 启动本地 shell / ConPTY。支持 macOS、Windows，Linux CI 保留 CentOS 7 / glibc 2.17 的 x64 兼容目标。
+Rust 原生终端，Windows / macOS 使用 GPUI 0.3.0，Linux 保留原有 egui / eframe / OpenGL 界面后端，使用 `alacritty_terminal` 解析终端协议、`portable-pty` 启动本地 shell / ConPTY。支持 macOS、Windows，Linux CI 保留 CentOS 7 / glibc 2.17 的 x64 兼容目标。
 
 终端内嵌 Lilex 字体；界面默认 12px、字重 400，macOS / Windows 使用系统界面字体，Linux 使用内嵌 IBM Plex Sans Regular（[许可证](assets/fonts/ibm-plex-sans/OFL.txt)），可在 Settings → UI Font 中独立修改；终端默认 13px 字号配合 1.3 倍行高。macOS / Windows 将常用单线框线字符 `│─┌┐└┘├┤┬┴┼` 按终端单元格直接绘制并对齐物理像素，保证 Herdr 等终端程序的框线跨行、跨列连续衔接，不依赖所选字体的字形高度；滚动条使用的实心块、左右分数块和上下分数块（如 `█▕▐▏▀▄`）同样按单元格绘制。复制仍保留原始字符。其他框线字符和 Linux 仍使用字体绘制。字体许可证见 [OFL.txt](assets/fonts/lilex/OFL.txt)。
 
@@ -120,6 +120,12 @@ Linux 使用本地补丁 `vendor/eframe`：优先创建默认 OpenGL 3.3 core �
 
 该方案保留系统 glibc，不替换它，也不随包携带显卡驱动。CI 容器共享 runner 的 Linux 内核，Xvfb 使用软件渲染；它不能替代 CentOS 7.8 的旧内核、真实显卡、输入法、剪贴板和桌面交互实机验证。Linux 构建与运行检查只在 Linux CI / Linux 设备执行，macOS 本机不运行 Linux 构建。
 
+### GPUI 依赖
+
+macOS 和 Windows 使用官方 GPUI 0.3.0。核心、macOS、Apple Metal、Windows 和 D3D11 五个包由 [tenimon-gpui 的 0.3.0 分支](https://github.com/wynemo/tenimon-gpui/tree/0.3.0) 提供，保留远程桌面隐藏指针、图片边缘采样和 WebView2 焦点修复。升级时将 `Cargo.toml` 中五个补丁固定到同一提交，并更新 `Cargo.lock`。Metal 后端按瓦片计算路径覆盖率，取消了旧版全窗口路径抗锯齿中间纹理。
+
+界面组件和图标使用 [GPUI Component](https://github.com/longbridge/gpui-component/tree/2498a580e790e4d5efc144e5d1bcb4b98efc6a13) 的同一提交，匹配官方 GPUI 和宏包。首次构建需要访问 GitHub。
+
 ### CI 构建
 
 Windows、macOS 和 Linux CI 只执行 Release 构建、打包校验和产物上传，不编译或运行测试。构建产物上传后即可下载；正式 GitHub Release 在所有平台构建成功且版本 tag 匹配后发布。
@@ -213,7 +219,7 @@ open_links_in_browser = true
 
 Chromium 的 `host-resolver-rules` 同样会作用于代理入口的 IP 地址，因此阻止本地 DNS 时必须保留 `EXCLUDE 127.0.0.1`，使本地 SOCKS 监听端口仍可连接。
 
-Windows 的 GPUI DirectComposition 合成层放在原生子窗口下方，让 WebView2 子窗口能显示在终端界面之上。这项修正在 [tenimon-gpui](https://github.com/wynemo/tenimon-gpui) 中维护，基于 GPUI 0.2.2。升级补丁时同步更新 `Cargo.toml` 中的 Git 提交和 `Cargo.lock`。上游的 `topmost = true` 会让不透明 GPUI 背景覆盖浏览器，造成请求成功、DOM 已加载但仍看到空白。Windows CI 同时打开真实 GPUI 窗口与 WebView2，并检查屏幕像素，验证浏览器内容没有被覆盖。
+GPUI 0.3.0 的 DirectComposition 合成层默认在原生子窗口下方，WebView2 可以显示在终端界面之上。Tenimon 在点击终端时将键盘焦点从 WebView2 交还给 GPUI。
 
 浏览器和 VNC 共用的顶部标签栏提供 **Maximize / Restore**：点击 **Maximize** 后，面板占满应用窗口内容区，隐藏终端、主菜单、终端标签栏和底部状态栏；面板自身的标签栏与工具栏继续显示，可切换页面或点击 **Restore** 恢复原来的左右分栏宽度。切换大小不会重新连接 SSH、VNC 或重新加载网页；最大化时键盘输入不会发送到隐藏的终端。点击 **Close** 或关闭最后一个页面也会恢复终端界面。
 
@@ -409,7 +415,7 @@ TENIMON_LOG='warn,tenimon=debug' cargo run --release
 
 任务管理器或进程查看器中的共享 GPU 内存可能同时计入进程工作集，不能与工作集直接相加。排查时记录同一 PID 的私有工作集、提交量和共享 GPU 内存，区分重启前后的进程。
 
-Windows 使用的 GPUI 0.2.2 DirectX 后端原先在每个绘制批次上传动态缓冲，并使用 `D3D11_MAP_WRITE_DISCARD`。GPU 尚未完成旧批次时，运行时可分配新的底层存储保留旧数据；大量交错的文字和背景批次会放大驱动内存占用。Tenimon 的 GPUI 补丁将阴影、矩形、下划线、单色和彩色精灵分别合并为每帧一次上传，批次通过带 `FirstElement` 偏移的 shader resource view 读取对应片段，保留原绘制顺序。视图按批次复用，场景缩小时清理多余视图；路径绘制暂时沿用原有上传方式。
+GPUI 0.3.0 的 D3D11 后端通过 `upload_scene_buffers` 每帧上传一次各类场景数组，绘制批次使用起始偏移读取数据。原来针对 0.2.2 的缓冲上传补丁已移除。
 
 该改动针对已定位的缓冲上传放大路径，内存下降幅度与驱动回收行为须用 Windows Release 构建实际运行确认。对比时保持相同窗口尺寸、缩放和终端输出，观察持续输出、滚动、切换标签、菜单及内嵌图片，记录共享 GPU 内存是否趋于稳定。仅修改源码不会改变正在运行的旧进程。
 
@@ -476,7 +482,7 @@ Windows CI 额外保存 `profiling-windows-<commit>` artifact，内含同次优�
 
 只有分支推送触发 CI，tag 推送不单独触发。一次 main 流水线完成 macOS、Windows、Linux 构建；全部构建成功后，如果当前提交有对应版本 tag，就直接使用本次构建产物发布 GitHub Release。构建的打包步骤输出当前提交的版本 tag，发布 job 检查 macOS / Windows 和 Linux 打包步骤输出的版本 tag 一致后运行；没有对应 tag 时跳过整个发布 job。若 tag 在 main 流水线结束后才推送，可在 main 上手动运行该工作流完成发布。
 
-CI 固定使用 Rust `1.99.1`，避免浮动 `stable` 自动升级导致依赖缓存失效。升级工具链时同步修改 `.github/workflows/ci.yml` 中的 `toolchain`、Linux `RUST_TOOLCHAIN` 和 Linux 缓存键；升级后的首次构建需要重建缓存。缓存前移除 runner 预装的其他 Rust 工具链，避免缓存键受 runner 镜像更新影响。release 调试符号配置在工作流全局设置，缓存和编译使用同一配置。
+CI 固定使用 Rust `1.100.1`，避免浮动 `stable` 自动升级导致依赖缓存失效。升级工具链时同步修改 `.github/workflows/ci.yml` 中的 `toolchain`、Linux `RUST_TOOLCHAIN` 和 Linux 缓存键；升级后的首次构建需要重建缓存。缓存前移除 runner 预装的其他 Rust 工具链，避免缓存键受 runner 镜像更新影响。release 调试符号配置在工作流全局设置，缓存和编译使用同一配置。
 
 ## 平台兼容层与实现结构
 
@@ -484,8 +490,8 @@ CI 固定使用 Rust `1.99.1`，避免浮动 `stable` 自动升级导致依赖�
 
 | 平台 | 界面后端 | 渲染路径 |
 | --- | --- | --- |
-| macOS | GPUI 0.2.2 | Metal |
-| Windows | GPUI 0.2.2 | DirectX |
+| macOS | GPUI 0.3.0 | Metal |
+| Windows | GPUI 0.3.0 | DirectX |
 | Linux | 原有 egui / eframe 0.33 | OpenGL，保留旧驱动回退 |
 
 - `src/backend.rs`：平台颜色、鼠标按钮类型与 PTY 重绘通知的适配边界。

@@ -29,8 +29,8 @@ use bookmarks::Bookmark;
 use cookies::CookiePersistence;
 use windows::core::Interface;
 
-pub(super) async fn finish_shutdown() {
-    lifecycle::finish_shutdown().await;
+pub(super) async fn finish_shutdown(executor: &gpui::BackgroundExecutor) {
+    lifecycle::finish_shutdown(executor).await;
 }
 
 const TOOLBAR_HEIGHT: f32 = 50.;
@@ -494,7 +494,7 @@ impl BrowserPage {
                             "Timed out waiting for the previous browser to save session cookies"
                         ));
                     }
-                    gpui::Timer::after(Duration::from_millis(25)).await;
+                    cx.background_executor().timer(Duration::from_millis(25)).await;
                     continue;
                 }
                 let start = if let Some(error) = bridge_error.take() {
@@ -531,7 +531,7 @@ impl BrowserPage {
                     })
                 });
                 if !is_vnc && options_conflict && started.elapsed() < Duration::from_secs(10) {
-                    gpui::Timer::after(Duration::from_millis(100)).await;
+                    cx.background_executor().timer(Duration::from_millis(100)).await;
                     continue;
                 }
                 break result;
@@ -620,7 +620,7 @@ impl BrowserPage {
         .detach();
         cx.spawn(async move |this, cx| {
             loop {
-                gpui::Timer::after(Duration::from_secs(5)).await;
+                cx.background_executor().timer(Duration::from_secs(5)).await;
                 let running = this.update(cx, |this, _| {
                     if this.closed {
                         return false;
