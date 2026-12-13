@@ -1150,6 +1150,7 @@ struct TerminalApp {
     sharing_settings: settings::SharingSettings,
     shell_settings: settings::ShellSettings,
     files_settings: settings::FilesSettings,
+    workspace_settings: settings::WorkspaceSettings,
     git: git::Controller,
     #[cfg(target_os = "linux")]
     files_focused: bool,
@@ -1256,6 +1257,7 @@ impl TerminalApp {
             sharing_settings: settings::load_sharing(&path)?,
             shell_settings,
             files_settings: settings::load_files(&path)?,
+            workspace_settings: settings::load_workspace(&path)?,
             git: Default::default(),
             #[cfg(target_os = "linux")]
             files_focused: false,
@@ -1272,6 +1274,18 @@ impl TerminalApp {
             .and_then(|path| settings::save_files(&path, self.files_settings));
         if let Err(error) = result {
             self.error = Some(format!("Cannot save file panel settings: {error:#}"));
+        }
+    }
+    fn save_workspace_settings(&mut self) {
+        let result = self
+            .args
+            .config
+            .clone()
+            .map(Ok)
+            .unwrap_or_else(logging::config_path)
+            .and_then(|path| settings::save_workspace(&path, self.workspace_settings));
+        if let Err(error) = result {
+            self.error = Some(format!("Cannot save workspace settings: {error:#}"));
         }
     }
     fn toggle_files(&mut self) {

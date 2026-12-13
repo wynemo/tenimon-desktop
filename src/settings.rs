@@ -729,6 +729,65 @@ pub fn save_files(path: &Path, settings: FilesSettings) -> Result<()> {
     Ok(())
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct WorkspaceSettings {
+    pub sidebar_visible: bool,
+    pub sidebar_width: f32,
+}
+impl Default for WorkspaceSettings {
+    fn default() -> Self {
+        Self {
+            sidebar_visible: true,
+            sidebar_width: 220.,
+        }
+    }
+}
+pub fn load_workspace(path: &Path) -> Result<WorkspaceSettings> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Default::default()),
+        Err(error) => return Err(error.into()),
+    };
+    let table: toml::Value = toml::from_str(&text)?;
+    let mut settings = table
+        .get("workspace")
+        .cloned()
+        .map(|v| v.try_into::<WorkspaceSettings>())
+        .transpose()
+        .context("Invalid workspace settings")?
+        .unwrap_or_default();
+    settings.sidebar_width = if settings.sidebar_width.is_finite() {
+        settings.sidebar_width.clamp(100., 600.)
+    } else {
+        100.
+    };
+    Ok(settings)
+}
+pub fn save_workspace(path: &Path, settings: WorkspaceSettings) -> Result<()> {
+    let mut table = match std::fs::read_to_string(path) {
+        Ok(text) => toml::from_str::<toml::Value>(&text)?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            toml::Value::Table(Default::default())
+        }
+        Err(error) => return Err(error.into()),
+    };
+    table
+        .as_table_mut()
+        .context("Expected configuration table")?
+        .insert("workspace".into(), toml::Value::try_from(settings)?);
+    let directory = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    std::fs::create_dir_all(directory)?;
+    let mut file = tempfile::NamedTempFile::new_in(directory)?;
+    use std::io::Write;
+    file.write_all(toml::to_string_pretty(&table)?.as_bytes())?;
+    file.persist(path).map_err(|e| e.error)?;
+    Ok(())
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SharingSettings {

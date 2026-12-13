@@ -74,6 +74,8 @@ struct Config {
     _files: crate::settings::FilesSettings,
     #[serde(rename = "sharing")]
     _sharing: crate::settings::SharingSettings,
+    #[serde(rename = "workspace")]
+    _workspace: crate::settings::WorkspaceSettings,
 }
 
 pub struct Logging {

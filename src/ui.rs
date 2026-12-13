@@ -493,7 +493,6 @@ pub(super) struct TerminalUi {
     focused: bool,
     hover: Option<(usize, TerminalLink)>,
     context_menu: bool,
-    workspace_sidebar_visible: bool,
     workspace_split: gpui::Entity<gpui_component::resizable::ResizableState>,
     workspace_context: Option<u64>,
     tab_context: Option<u64>,
@@ -817,7 +816,6 @@ impl TerminalUi {
             focused: true,
             hover: None,
             context_menu: false,
-            workspace_sidebar_visible: true,
             workspace_split: cx.new(|_| gpui_component::resizable::ResizableState::default()),
             workspace_context: None,
             tab_context: None,
@@ -2817,7 +2815,7 @@ impl Render for TerminalUi {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .when(!self.workspace_sidebar_visible, |header| {
+                    .when(!self.app.workspace_settings.sidebar_visible, |header| {
                         header
                             .when(cfg!(target_os = "macos"), |header| header.pl(px(78.)))
                             .child(self.workspace_toggle(cx))
@@ -3146,13 +3144,14 @@ impl Render for TerminalUi {
             .when(!browser_maximized && self.app.show_status_bar, |right| {
                 right.child(footer)
             });
-        let layout = if self.workspace_sidebar_visible {
+        let weak = cx.entity().downgrade();
+        let layout = if self.app.workspace_settings.sidebar_visible {
             use gpui_component::resizable::{h_resizable, resizable_panel};
             h_resizable("workspace-split")
                 .with_state(&self.workspace_split)
                 .child(
                     resizable_panel()
-                        .size(px(280.))
+                        .size(px(self.app.workspace_settings.sidebar_width))
                         .size_range(px(180.)..px(600.))
                         .child(
                             div()
@@ -3168,6 +3167,15 @@ impl Render for TerminalUi {
                         .size_range(px(240.)..Pixels::MAX)
                         .child(right),
                 )
+                .on_resize(move |state, _, cx| {
+                    let width = state.read(cx).sizes().first().copied().map(f32::from);
+                    if let Some(width) = width {
+                        let _ = weak.update(cx, |this, _| {
+                            this.app.workspace_settings.sidebar_width = width.clamp(100., 600.);
+                            this.app.save_workspace_settings();
+                        });
+                    }
+                })
                 .into_any_element()
         } else {
             right.into_any_element()
@@ -4120,7 +4128,8 @@ impl TerminalUi {
             .child(Icon::new(IconName::PanelLeft).size(px(16.)))
             .tooltip(|window, cx| Tooltip::new(tr("Toggle Sidebar")).build(window, cx))
             .on_click(cx.listener(|this, _, _, cx| {
-                this.workspace_sidebar_visible = !this.workspace_sidebar_visible;
+                this.app.workspace_settings.sidebar_visible = !this.app.workspace_settings.sidebar_visible;
+                this.app.save_workspace_settings();
                 cx.notify();
             }))
     }
