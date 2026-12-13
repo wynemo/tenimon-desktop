@@ -322,21 +322,20 @@ impl TerminalUi {
         });
         handle!(ConnectShare, |this: &mut Self, window, cx| this
             .open_share_dialog(false, window, cx));
-        handle!(StartSharing, |this: &mut Self, window, cx| {
-            if this.share_host.is_none() {
+        if self.share_host.is_none() {
+            handle!(StartSharing, |this: &mut Self, window, cx| {
                 this.open_share_dialog(true, window, cx);
-            }
-        });
-        if self.share_host.is_some() {
+            });
+        } else {
             handle!(ShowSharing, |this: &mut Self, _, _| {
                 if let Some(host) = &mut this.share_host { host.pairing_visible = true; }
+            });
+            handle!(StopSharing, |this: &mut Self, _, _| {
+                this.share_host = None;
             });
         }
         handle!(ShowPairedDevices, |this: &mut Self, _, _| {
             this.paired_devices_open = true;
-        });
-        handle!(StopSharing, |this: &mut Self, _, _| {
-            this.share_host = None;
         });
         handle!(OpenLog, |this: &mut Self, _, _| {
             if let Err(error) = logging::open_current_file(&this.app.log_directory) {
