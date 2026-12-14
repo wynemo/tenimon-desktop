@@ -8413,7 +8413,7 @@ dependencies = [
 
 [[package]]
 name = "tenimon"
-version = "0.0.35"
+version = "0.0.36"
 dependencies = [
  "aes 0.8.4",
  "alacritty_terminal",
