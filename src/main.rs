@@ -218,7 +218,7 @@ impl TerminalSession {
             session_kind = if args.share_connect.is_some() { "direct_share" } else if args.mosh.is_some() { "mosh" } else if args.ssh.is_some() { "ssh" } else { "local" },
             "Starting terminal session"
         );
-        let integration = ssh::Integration::new(&std::env::current_exe()?)?;
+        let integration = ssh::Integration::new(&tenimon::installed_executable()?)?;
         #[cfg(windows)]
         let clipboard_requests = integration.listen_for_osc52(wake_ui)?;
         if let Some(host) = args.ssh.as_ref().or(args.mosh.as_ref()) {
@@ -1945,6 +1945,10 @@ fn main() -> Result<()> {
             tracing::error!(error = %format!("{error:#}"), "Screen sharing capture failed");
         }
         return result;
+    }
+    #[cfg(target_os = "macos")]
+    if let Err(error) = tenimon::macos_bundle::launch_gui() {
+        eprintln!("Could not prepare macOS application bundle: {error}. Continuing standalone.");
     }
     let logging = logging::init(args.config.as_deref(), args.log_filter.as_deref())?;
     let result = run(args, &logging);

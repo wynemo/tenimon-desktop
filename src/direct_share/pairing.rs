@@ -547,7 +547,7 @@ impl Drop for Pairing {
     }
 }
 pub(super) fn helper(client: bool) -> Result<Child> {
-    let executable = std::env::current_exe()?;
+    let executable = tenimon::installed_executable()?;
     let path = executable
         .parent()
         .context("Cannot locate Tenimon")?

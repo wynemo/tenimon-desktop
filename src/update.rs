@@ -68,7 +68,7 @@ pub struct Controller {
 
 impl Default for Controller {
     fn default() -> Self {
-        let state = std::env::current_exe()
+        let state = crate::installed_executable()
             .ok()
             .and_then(|exe| {
                 let path = exe.parent()?.join(".tenimon-update-error.txt");
@@ -244,7 +244,7 @@ pub struct Prepared {
 }
 
 fn prepare(release: &Release) -> Result<Prepared> {
-    let target_exe = std::env::current_exe()?.canonicalize()?;
+    let target_exe = crate::installed_executable()?.canonicalize()?;
     let target = target_exe
         .parent()
         .context("Missing installation directory")?

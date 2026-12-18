@@ -105,17 +105,14 @@ def prepare_macos_bundle(binary: Path, version: str, directory: Path) -> Path:
     (contents / "MacOS/tenimon").chmod(0o755)
     shutil.copy2(ROOT / "assets/icons/tenimon.icns", contents / "Resources/tenimon.icns")
     shutil.copy2(ROOT / "licenses/tailcat-NOTICES.txt", contents / "Resources/tailcat-NOTICES.txt")
+    with (ROOT / "native/Info.plist").open("rb") as source:
+        identity = plistlib.load(source)
     with (contents / "Info.plist").open("wb") as output:
         plistlib.dump({
-            "CFBundleName": "tenimon",
+            **identity,
             "CFBundleDisplayName": "tenimon",
-            "CFBundleIdentifier": "io.github.wynemo.tenimon",
-            "CFBundleExecutable": "tenimon",
-            "CFBundleIconFile": "tenimon.icns",
-            "CFBundlePackageType": "APPL",
             "CFBundleShortVersionString": version,
             "CFBundleVersion": version,
-            "NSHighResolutionCapable": True,
             "LSMinimumSystemVersion": "11.0",
         }, output)
     # Ad-hoc signing covers both the executable and bundle resources.

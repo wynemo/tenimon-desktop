@@ -16,6 +16,8 @@ Rust 原生终端，Windows / macOS 使用 GPUI 0.3.0，Linux 保留原有 egui 
 
 项目图标采用银色门框、霓虹蓝终端和白色提示符的像素风设计，门框外部为透明背景。资源位于 `assets/icons/`：`tenimon.svg` 为 48×48 设计网格的矢量原稿（标称尺寸 1024×1024，使用 `crispEdges` 保留像素边缘），`tenimon.png` 为 1024×1024 渲染图，`tenimon.ico` 包含 Windows 常用的 16、32、48、64、128、256 像素尺寸，`tenimon.icns` 包含 macOS 的标准及 Retina 尺寸。Windows 构建通过 `build.rs` 将 ICO 嵌入可执行文件的图标资源 ID 1，GPUI 使用同一资源作为窗口和任务栏图标。Linux 将 PNG 内嵌为窗口图标（Wayland 桌面是否显示取决于合成器）。macOS 发布包额外包含 `tenimon.app`，其 `Info.plist` 引用 ICNS，Finder 和 Dock 使用该图标；应用标识为 `io.github.wynemo.tenimon`，升级后 macOS 可能需要为新应用重新授予屏幕录制和辅助功能权限；打包时进行 ad-hoc 签名并验证，未进行 Apple 公证。解压后可双击应用或将其拖入“应用程序”。保留包根目录的 `tenimon` 供命令行及现有自动更新流程使用；`.app` 内运行时暂不支持自动更新，需要下载新版替换应用。
 
+macOS 听写使用系统设置的快捷键（例如连按两次 Command）。直接运行独立的 `tenimon` 打开图形界面时，程序在 `~/Library/Caches/tenimon/gui/<安装路径摘要>/tenimon.app` 内创建应用包，优先硬链接当前可执行文件，不支持硬链接时复制。随后以原进程、原参数启动包内程序，让系统听写服务识别 `io.github.wynemo.tenimon`。SSH 集成、共享辅助程序和自动更新仍使用原安装目录。缓存准备失败时回退到独立程序。关闭应用后可清理该缓存。发布版 `.app` 和纯命令行操作跳过此步骤。
+
 修改 SVG 后，在 macOS 上运行 `python3 scripts/generate_icons.py`，统一重新生成 PNG、ICO 和 ICNS；需要安装 librsvg（`brew install librsvg`，提供 `rsvg-convert`）并使用系统自带的 `iconutil`。各尺寸直接从 SVG 渲染，避免逐级缩放造成像素边缘模糊。生成后的资源提交到仓库，Windows CI 直接嵌入 ICO，无需安装图标生成工具。
 
 下载 GitHub Actions 最新可用的 Windows x64 和 Linux x64 构建（Python 3.9+ 和 GitHub CLI `gh`）：
