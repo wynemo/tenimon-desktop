@@ -26,6 +26,13 @@ pub fn tr(text: &'static str) -> &'static str {
         return text;
     }
     match text {
+        "Working" => "进行中",
+        "Blocked" => "等待中",
+        "Permission" => "等待授权",
+        "Question" => "等待回答",
+        "Auth" => "等待认证",
+        "Idle" => "空闲",
+        "Error" => "出错",
         "Interface" => "界面语言",
         "Appearance" => "外观",
         "Terminal" => "终端",

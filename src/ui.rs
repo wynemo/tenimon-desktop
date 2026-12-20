@@ -1288,7 +1288,7 @@ impl TerminalUi {
         let session = self.session();
         if session.ime_preedit.is_empty() {
             session.term.scroll_display(Scroll::Bottom);
-            session.write(if previous { b"\x1b[Z" } else { b"\t" });
+            session.write_user(if previous { b"\x1b[Z" } else { b"\t" });
             session.cursor_blink_started = Instant::now();
             cx.notify();
         }
@@ -1423,7 +1423,7 @@ impl TerminalUi {
         }) {
             let session = self.session();
             session.term.scroll_display(Scroll::Bottom);
-            session.write(&bytes);
+            session.write_user(&bytes);
             session.cursor_blink_started = Instant::now();
             cx.stop_propagation();
             cx.notify();
@@ -2623,7 +2623,8 @@ impl Render for TerminalUi {
                 continue;
             }
             let tab_id = tab.id;
-            let title = SharedString::from(tab.title().to_owned());
+            let (label, detail) = tab.tab_label();
+            let title = SharedString::from(label);
             let drag_title = title.clone();
             let active = index == self.app.active;
             tabs = tabs.child(
@@ -2690,7 +2691,7 @@ impl Render for TerminalUi {
                                     .child(title.clone()),
                             )
                             .tooltip(move |window, cx| {
-                                Tooltip::new(title.clone()).build(window, cx)
+                                Tooltip::new(detail.clone()).build(window, cx)
                             })
                             .on_drag(TabDrag(tab_id), move |_, _, _, cx| {
                                 cx.new(|_| TabDragPreview {
@@ -5241,7 +5242,7 @@ impl EntityInputHandler for TerminalUi {
         let pane = self.session();
         pane.ime_preedit.clear();
         pane.term.scroll_display(Scroll::Bottom);
-        pane.write(text.as_bytes());
+        pane.write_user(text.as_bytes());
         pane.cursor_blink_started = Instant::now();
         self.ime_selection = 0..0;
         cx.notify();

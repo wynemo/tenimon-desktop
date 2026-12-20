@@ -497,7 +497,7 @@ impl TerminalSession {
                 egui::Event::Ime(egui::ImeEvent::Commit(text)) => {
                     self.ime_preedit.clear();
                     self.term.scroll_display(Scroll::Bottom);
-                    self.write(text.as_bytes());
+                    self.write_user(text.as_bytes());
                 }
                 egui::Event::Ime(egui::ImeEvent::Disabled) | egui::Event::WindowFocused(false) => {
                     self.ime_preedit.clear();
@@ -506,7 +506,7 @@ impl TerminalSession {
                 egui::Event::Text(_) if composing => {}
                 egui::Event::Text(text) => {
                     self.term.scroll_display(Scroll::Bottom);
-                    self.write(text.as_bytes());
+                    self.write_user(text.as_bytes());
                 }
                 egui::Event::Key {
                     key,
@@ -527,7 +527,7 @@ impl TerminalSession {
                     let app_cursor = self.term.mode().contains(TermMode::APP_CURSOR);
                     if let Some(bytes) = key_bytes(key, modifiers, app_cursor) {
                         self.term.scroll_display(Scroll::Bottom);
-                        self.write(&bytes);
+                        self.write_user(&bytes);
                     }
                 }
                 _ => {}
@@ -1161,12 +1161,14 @@ impl eframe::App for TerminalApp {
                         let tab_bar_left = ui.cursor().left();
                         for (index, session) in self.tabs.iter().enumerate() {
                             ui.push_id(session.id, |ui| {
+                                let (label, detail) = session.tab_label();
                                 let (response, close) = terminal_tab(
                                     ui,
-                                    session.title(),
+                                    &label,
                                     index == self.active,
                                     self.theme,
                                 );
+                                let response = response.on_hover_text(detail);
                                 if response.drag_started_by(egui::PointerButton::Primary) {
                                     response.dnd_set_drag_payload(TabDrag(session.id));
                                     ctx.request_repaint();

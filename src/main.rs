@@ -3,6 +3,7 @@ mod direct_share;
 mod files;
 mod git;
 mod kitty;
+mod program_status;
 mod i18n;
 use i18n::{language, set_language, tr};
 use tenimon::settings::Language;
@@ -143,6 +144,7 @@ struct TerminalSession {
     default_title: String,
     title: String,
     term: Term<Listener>,
+    programs: program_status::Programs,
     parser: Processor,
     graphics: kitty::Graphics,
     mouse_modes: mouse::MouseModes,
@@ -364,6 +366,7 @@ impl TerminalSession {
             title: default_title.clone(),
             default_title,
             term,
+            programs: Default::default(),
             parser: Processor::new(),
             graphics: kitty::Graphics::new(graphics_enabled, repaint.clone()),
             mouse_modes: mouse::MouseModes::default(),
@@ -464,6 +467,24 @@ impl TerminalSession {
             }
             TerminalTransport::Direct(client) => client.close(),
         }
+    }
+
+    fn observe_programs(&mut self, bytes: &[u8]) {
+        let queries = self.programs.feed(bytes, || {
+            #[cfg(unix)]
+            if let TerminalTransport::Pty { master, child, .. } = &self.transport {
+                return (master.process_group_leader(), child.process_id());
+            }
+            (None, None)
+        });
+        if queries > 0 {
+            self.write(program_status::REPLY.repeat(queries).as_bytes());
+        }
+    }
+
+    fn write_user(&mut self, bytes: &[u8]) {
+        self.programs.seen();
+        self.write(bytes);
     }
 
     fn write(&mut self, bytes: &[u8]) {
@@ -619,9 +640,9 @@ impl TerminalSession {
     fn paste_text(&mut self, text: &str) {
         if self.term.mode().contains(TermMode::BRACKETED_PASTE) {
             let safe = text.replace('\x1b', "");
-            self.write(format!("\x1b[200~{safe}\x1b[201~").as_bytes());
+            self.write_user(format!("\x1b[200~{safe}\x1b[201~").as_bytes());
         } else {
-            self.write(text.replace("\r\n", "\n").replace('\n', "\r").as_bytes());
+            self.write_user(text.replace("\r\n", "\n").replace('\n', "\r").as_bytes());
         }
     }
 }
@@ -756,6 +777,7 @@ impl TerminalSession {
             }
             self.output_revision = self.output_revision.wrapping_add(1);
             let previous_mode = *self.term.mode();
+            self.observe_programs(&bytes);
             let requests = self.mouse_modes.observe(&bytes);
             self.graphics.feed(&bytes);
             self.graphics.advance(&mut self.parser, &mut self.term);
@@ -811,6 +833,7 @@ impl TerminalSession {
                     self.direct_ssh_graphics = Some(self.graphics.enabled);
                     self.graphics.enabled = true;
                 }
+                self.observe_programs(&request.bytes);
                 self.mouse_modes.observe(&request.bytes);
                 self.graphics.feed(&request.bytes);
                 self.graphics.advance(&mut self.parser, &mut self.term);
@@ -821,6 +844,7 @@ impl TerminalSession {
                 // The SSH shim waits for this barrier before it exits, so no
                 // real shell prompt can be in the PTY queue yet.
                 while self.output.try_recv().is_ok() {}
+                self.programs = Default::default();
                 self.graphics.end_stream();
                 self.parser.stop_sync(&mut self.term);
                 let reset=b"\x18\x1b[?2026l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?1006l\x1b[?1016l\x1b[?2004l\x1b[?9006l\x1b[?25h\x1b[?1049l";
@@ -1068,6 +1092,23 @@ impl TerminalTab {
         self.custom_title
             .as_deref()
             .unwrap_or(&self.focused().title)
+    }
+
+    fn tab_label(&self) -> (String, String) {
+        let Some((id, record)) = self.panes.iter()
+            .filter_map(|pane| pane.programs.shown())
+            .max_by_key(|(_, record)| record.priority()) else {
+                return (self.title().to_owned(), self.title().to_owned());
+            };
+        let label = format!("[{}] {}", record.label(), self.title());
+        let mut detail = label.clone();
+        for field in [record.app.as_deref(), Some(id), record.title.as_deref(), record.msg.as_deref()]
+            .into_iter().flatten().filter(|s| !s.is_empty())
+        {
+            detail.push_str(" · ");
+            detail.push_str(field);
+        }
+        (label, detail)
     }
 
     fn focused(&self) -> &TerminalSession {
