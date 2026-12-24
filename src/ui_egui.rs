@@ -947,6 +947,7 @@ impl eframe::App for TerminalApp {
         ctx.set_visuals(self.theme.visuals());
         if !self.settings_open
             && self.rename_tab.is_none()
+            && self.connection_info.is_none()
             && self.share_address.is_none()
             && !self.files_focused
         {
@@ -969,7 +970,8 @@ impl eframe::App for TerminalApp {
             ctx.input(|input| input.focused)
                 && !self.settings_open
                 && !self.files_focused
-                && self.share_address.is_none(),
+                && self.share_address.is_none()
+                && self.connection_info.is_none(),
         );
         self.poll_files(true);
         let profile_poll = poll_start.map(|start| start.elapsed());
@@ -994,6 +996,7 @@ impl eframe::App for TerminalApp {
             && !self.about_open
             && !self.settings_open
             && self.rename_tab.is_none()
+            && self.connection_info.is_none()
             && self.share_address.is_none()
         {
             let split = ctx.input_mut(|input| {
@@ -1022,6 +1025,7 @@ impl eframe::App for TerminalApp {
             }
         }
         let mut rename = None;
+        let mut connection_info = None;
         let mut selected = None;
         let mut closed = None;
         let mut moved = None;
@@ -1186,6 +1190,10 @@ impl eframe::App for TerminalApp {
                                     drop_target(ui, &target, session.id, before, x);
                                 }
                                 response.context_menu(|ui| {
+                                    if ui.button(tr("Connection information…")).clicked() {
+                                        connection_info = Some(session.id);
+                                        ui.close();
+                                    }
                                     if ui.button(tr("Rename Tab…")).clicked() {
                                         rename = Some(session.id);
                                         ui.close();
@@ -1235,6 +1243,7 @@ impl eframe::App for TerminalApp {
                 ui.colored_label(self.theme.palette(1), error);
             }
         });
+        if let Some(id) = connection_info { self.open_connection_info(id); }
         let rename_started = rename.is_some();
         if let Some(id) = rename {
             self.begin_rename_tab(id);
@@ -1365,7 +1374,7 @@ impl eframe::App for TerminalApp {
                 self.about_open = false;
             }
         }
-        let modal_open = self.rename_tab.is_some() || self.share_address.is_some();
+        let modal_open = self.rename_tab.is_some() || self.share_address.is_some() || self.connection_info.is_some();
         let mut select_share = None;
         let mut new_share = false;
         let mut save_share = false;
@@ -1589,6 +1598,36 @@ impl eframe::App for TerminalApp {
                 if !open { host.pairing_visible = false; }
                 if stop { self.share_host = None; }
             }
+        }
+        if let Some(id) = self.connection_info {
+            let sections = self.connection_sections();
+            let modal = egui::Modal::new(egui::Id::new(("connection-info", id))).show(ctx, |ui| {
+                ui.set_width(600.0_f32.min((ctx.content_rect().width() - 64.).max(1.)));
+                ui.heading(tr("Connection information"));
+                let mut copy = format!("{}\n", tr("Connection information"));
+                egui::ScrollArea::vertical().max_height((ctx.content_rect().height() - 180.).max(80.)).show(ui, |ui| {
+                    for (index, section) in sections.into_iter().enumerate() {
+                        ui.add_space(10.);
+                        ui.strong(&section.title);
+                        copy.push_str(&format!("\n{}\n", section.title));
+                        egui::Grid::new(("connection-rows", id, index)).num_columns(2).spacing([20., 6.]).show(ui, |ui| {
+                            for (name, value) in section.rows {
+                                copy.push_str(&format!("{}: {value}\n", tr(name)));
+                                ui.label(tr(name));
+                                ui.add(egui::Label::new(value).wrap().selectable(true));
+                                ui.end_row();
+                            }
+                        });
+                    }
+                    ui.add_space(12.);
+                    ui.small(tr("Rates cover terminal data, not network overhead. Image counters count decoded tiles, not frames. Idle shows the last received encoding."));
+                });
+                ui.horizontal(|ui| {
+                    if ui.button(tr("Copy")).clicked() { ctx.copy_text(copy); }
+                    ui.button(tr("Close")).clicked()
+                }).inner
+            });
+            if modal.inner || modal.should_close() { self.connection_info = None; }
         }
         if let Some((id, draft)) = &mut self.rename_tab {
             let modal = egui::Modal::new(egui::Id::new(("rename-tab", *id))).show(ctx, |ui| {

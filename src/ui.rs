@@ -6,6 +6,7 @@ mod git;
 mod viewer;
 mod pairing;
 mod virtual_screen;
+mod connection_info;
 
 use super::*;
 #[cfg(windows)]
@@ -964,7 +965,7 @@ impl TerminalUi {
             changed = true;
             self.last_blink = Instant::now();
         }
-        if changed || self.app.tabs.is_empty() {
+        if changed || self.app.tabs.is_empty() || self.app.connection_info.is_some() {
             cx.notify();
         }
         if let Some(profile) = &mut self.profile {
@@ -1052,6 +1053,7 @@ impl TerminalUi {
             || self.context_menu
             || self.workspace_context.is_some()
             || self.tab_context.is_some()
+            || self.app.connection_info.is_some()
             || self.app.rename_tab.is_some()
             || self.app.share_address.is_some()
             || self.menu.is_some()
@@ -1316,6 +1318,7 @@ impl TerminalUi {
                 self.context_menu = false;
                 self.workspace_context = None;
                 self.tab_context = None;
+                self.app.connection_info = None;
                 self.app.rename_tab = None;
                 self.app.share_address = None;
                 self.menu = None;
@@ -3360,7 +3363,7 @@ impl Render for TerminalUi {
             let anchor = point(
                 self.context_anchor
                     .x
-                    .min((viewport.width - px(120.)).max(px(0.))),
+                    .min((viewport.width - px(180.)).max(px(0.))),
                 self.context_anchor
                     .y
                     .min((viewport.height - px(50.)).max(px(0.))),
@@ -3371,7 +3374,7 @@ impl Render for TerminalUi {
                 .absolute()
                 .left(anchor.x)
                 .top(anchor.y)
-                .w(px(120.))
+                .w(px(180.))
                 .p(px(4.))
                 .flex()
                 .flex_col()
@@ -3418,6 +3421,13 @@ impl Render for TerminalUi {
                         },
                     ));
             } else if let Some(tab_id) = self.tab_context {
+                items = items.child(self.menu_button(
+                    "connection-info", tr("Connection information…"), cx,
+                    move |this, _, _| {
+                        this.tab_context = None;
+                        this.app.open_connection_info(tab_id);
+                    },
+                ));
                 items = items.child(self.menu_button(
                     "rename-tab",
                     tr("Rename Tab…"),
@@ -3498,6 +3508,9 @@ impl Render for TerminalUi {
         }
         if self.viewer_open() && !self.app.settings_open && !self.app.about_open {
             root = root.child(self.code_viewer(window, cx));
+        }
+        if self.app.connection_info.is_some() {
+            root = root.child(self.connection_info_panel(window, cx));
         }
         if self.app.share_address.is_some() {
             let hosting = self.share_host_dialog;

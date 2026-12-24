@@ -1,5 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod direct_share;
+mod connection_info;
 mod files;
 mod git;
 mod kitty;
@@ -140,6 +141,7 @@ struct TerminalSession {
     #[cfg(unix)]
     git_session: Arc<git::Session>,
     log_id: uuid::Uuid,
+    connection_info: connection_info::SessionInfo,
     output_revision: u64,
     default_title: String,
     title: String,
@@ -362,6 +364,7 @@ impl TerminalSession {
             #[cfg(unix)]
             git_session: Arc::new(git::Session::new(session_shell)),
             log_id,
+            connection_info: connection_info::SessionInfo::new(args),
             output_revision: 0,
             title: default_title.clone(),
             default_title,
@@ -405,7 +408,9 @@ impl TerminalSession {
             TerminalTransport::Direct(client) => client,
         };
         writer.write_all(bytes)?;
-        writer.flush()
+        writer.flush()?;
+        self.connection_info.sent(bytes.len());
+        Ok(())
     }
 
     fn resize_transport(&self, size: PtySize) -> Result<()> {
@@ -743,6 +748,7 @@ fn terminal_colors(cell: &Cell, theme: ThemeMode) -> (Rgba, Rgba) {
 
 impl TerminalSession {
     fn poll(&mut self, theme: ThemeMode) -> bool {
+        self.connection_info.poll();
         #[cfg(unix)]
         self.check_mouse_group();
         // VTE relies on its caller to expire synchronized updates. A client
@@ -775,6 +781,7 @@ impl TerminalSession {
                 // never be interleaved into the direct SSH VT/APC stream.
                 continue;
             }
+            self.connection_info.received(bytes.len());
             self.output_revision = self.output_revision.wrapping_add(1);
             let previous_mode = *self.term.mode();
             self.observe_programs(&bytes);
@@ -833,6 +840,7 @@ impl TerminalSession {
                     self.direct_ssh_graphics = Some(self.graphics.enabled);
                     self.graphics.enabled = true;
                 }
+                self.connection_info.received(request.bytes.len());
                 self.observe_programs(&request.bytes);
                 self.mouse_modes.observe(&request.bytes);
                 self.graphics.feed(&request.bytes);
@@ -1173,6 +1181,7 @@ struct TerminalApp {
     updater: tenimon::update::Controller,
     settings_open: bool,
     rename_tab: Option<(u64, String)>,
+    connection_info: Option<u64>,
     share_address: Option<String>,
     share_recent: Vec<direct_share::ConnectionProfile>,
     share_selected: Option<String>,
@@ -1281,6 +1290,7 @@ impl TerminalApp {
             updater,
             settings_open: false,
             rename_tab: None,
+            connection_info: None,
             share_address: None,
             share_recent: Vec::new(),
             share_selected: None,
@@ -1711,6 +1721,7 @@ impl TerminalApp {
     }
 
     fn close_tab(&mut self, index: usize) {
+        if self.connection_info == Some(self.tabs[index].id) { self.connection_info = None; }
         if self
             .rename_tab
             .as_ref()

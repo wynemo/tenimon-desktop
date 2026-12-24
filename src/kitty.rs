@@ -31,6 +31,7 @@ struct Transfer {
 }
 struct Pending {
     controls: Controls,
+    encoded_bytes: usize,
 }
 struct Decoder {
     jobs: mpsc::SyncSender<(Vec<u8>, Controls)>,
@@ -152,8 +153,17 @@ pub struct Draw<'a> {
     pub uv: [f32; 4],
     pub z: i32,
 }
+#[derive(Default)]
+struct Reception {
+    tiles: [u64; 3], // RGB/RGBA, PNG, JPEG. Successful decodes, not video frames.
+    jpeg_bytes: u64,
+    recent: [Option<Instant>; 3],
+    last: Option<(usize, u32, u32)>,
+}
+
 pub struct Graphics {
     pub enabled: bool,
+    reception: Reception,
     repaint: Arc<super::Repaint>,
     anonymous: std::collections::BTreeSet<u32>,
     state: u8,
@@ -182,6 +192,7 @@ impl Graphics {
     pub fn new(enabled: bool, repaint: Arc<super::Repaint>) -> Self {
         Self {
             enabled,
+            reception: Reception::default(),
             repaint,
             anonymous: Default::default(),
             state: 0,
@@ -408,7 +419,7 @@ impl Graphics {
         let started = Instant::now();
         if let Some(pending) = self.pending.take() {
             match self.decoder.as_ref().unwrap().results.try_recv() {
-                Ok(result) => self.finish(pending.controls, result, term),
+                Ok(result) => self.finish(pending.controls, result, Some(pending.encoded_bytes), term),
                 Err(mpsc::TryRecvError::Empty) => {
                     self.pending = Some(pending);
                     return;
@@ -546,7 +557,7 @@ impl Graphics {
             c.insert(b'f', 32);
             c.remove(&b'K');
             c.remove(&b'J');
-            self.finish(c, Ok(Picture::from_native(pixels)), term);
+            self.finish(c, Ok(Picture::from_native(pixels)), None, term);
             return;
         }
         if action == b'd' {
@@ -608,6 +619,7 @@ impl Graphics {
             self.transfer = Some(Transfer { controls: c, data });
             return;
         }
+        let encoded_bytes = data.len();
         // Small raw-color tiles are cheap enough to consume in the current
         // bounded UI slice. Avoid one UI wake/frame per tile during a refresh.
         let pixels = (get(&c, b's', 0) as u64).saturating_mul(get(&c, b'v', 0) as u64);
@@ -616,7 +628,7 @@ impl Graphics {
             && data.len() <= 512 * 1024
         {
             let image = decode(data, &c).map(Picture::new);
-            self.finish(c, image, term);
+            self.finish(c, image, Some(encoded_bytes), term);
             return;
         }
         // One persistent decoder per pane, with one in-flight image. Preserve
@@ -647,13 +659,14 @@ impl Graphics {
             reply(term, &c, "EIO:decoder stopped");
             return;
         }
-        self.pending = Some(Pending { controls: c });
+        self.pending = Some(Pending { controls: c, encoded_bytes });
     }
 
     fn finish(
         &mut self,
         mut c: Controls,
         result: Result<Picture, &'static str>,
+        encoded_bytes: Option<usize>,
         term: &mut Term<Listener>,
     ) {
         let picture = match result {
@@ -708,6 +721,16 @@ impl Graphics {
             };
             self.remove_image(old, term);
         }
+        // Cache replay does not decode or transfer another image payload.
+        if let Some(encoded_bytes) = encoded_bytes {
+            let format = match get(&c, b'f', 32) { 101 => 2, 100 => 1, _ => 0 };
+            self.reception.tiles[format] = self.reception.tiles[format].saturating_add(1);
+            self.reception.recent[format] = Some(Instant::now());
+            self.reception.last = Some((format, picture.width, picture.height));
+            if format == 2 {
+                self.reception.jpeg_bytes = self.reception.jpeg_bytes.saturating_add(encoded_bytes as u64);
+            }
+        }
         self.images.insert(id, Arc::new(picture));
         if replay_token > 0 {
             self.replay_pending.insert(id, replay_token as u16);
@@ -731,6 +754,33 @@ impl Graphics {
             reply(term, &c, "OK");
         }
     }
+    pub fn connection_rows(&self) -> Vec<(&'static str, String)> {
+        let names = ["RGB/RGBA", "PNG", "JPEG"];
+        let recent: Vec<_> = self.reception.recent.iter().enumerate()
+            .filter(|(_, time)| time.is_some_and(|time| time.elapsed() < Duration::from_secs(5)))
+            .map(|(index, _)| names[index]).collect();
+        let mode = if recent.is_empty() {
+            self.reception.last.map_or_else(|| super::tr("No images received").to_owned(),
+                |(format, _, _)| format!("{} · {} {}", super::tr("Idle"), super::tr("Last image"), names[format]))
+        } else { recent.join(" + ") };
+        let mut rows = vec![
+            ("Kitty graphics", super::tr(if self.enabled { "Enabled" } else { "Unavailable" }).to_owned()),
+            ("Image encoding (5 s)", mode),
+            ("JPEG tiles decoded", self.reception.tiles[2].to_string()),
+            ("JPEG payload received", super::connection_info::bytes(self.reception.jpeg_bytes)),
+            ("RGB/RGBA tiles decoded", self.reception.tiles[0].to_string()),
+            ("PNG tiles decoded", self.reception.tiles[1].to_string()),
+            ("Image cache", super::connection_info::bytes(self.cache_size() as u64)),
+        ];
+        if let Some((_, w, h)) = self.reception.last {
+            rows.push(("Last tile size", format!("{w} × {h} px")));
+        }
+        if let Some(canvas) = self.placements.iter().rev().find_map(|placement| placement.canvas) {
+            rows.push(("Canvas size", format!("{} × {} px", canvas.width, canvas.height)));
+        }
+        rows
+    }
+
     fn cache_size(&self) -> usize {
         self.images
             .values()
