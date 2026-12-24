@@ -323,6 +323,9 @@ impl ViewingInput {
                 return true;
             }
         }
+        if let Some(codec) = sequence.strip_prefix("\x1b[?9013;").and_then(|s| s.strip_suffix('t')) {
+            return matches!(codec, "0" | "1" | "2");
+        }
         if let Some(number) = sequence
             .strip_prefix("\x1b[?9009;")
             .and_then(|s| s.strip_suffix('t'))

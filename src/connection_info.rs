@@ -119,6 +119,9 @@ impl TerminalSession {
         ];
         if info.probe.is_some() { rows.push(("Remote detection", tr("Checking…").into())); }
         else if info.probe_failed { rows.push(("Remote detection", tr("Unavailable").into())); }
+        if let TerminalTransport::Direct(client) = &self.transport {
+            rows.push(("Image encoding preference", tr(client.image_codec.label()).into()));
+        }
         rows.extend(self.graphics.connection_rows());
         rows
     }

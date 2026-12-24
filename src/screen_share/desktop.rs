@@ -1,5 +1,5 @@
 use super::{
-    Options,
+    ImageCodec, Options,
     graphics::*,
     input::{Decoder, Event},
 };
@@ -239,6 +239,7 @@ pub(super) fn stream(
     let mut canvas_deltas = false;
     let mut canvas_replay = false;
     let mut canvas_jpeg = false;
+    let mut image_codec = ImageCodec::Auto;
     let mut ack_blocked_since = None;
     let mut jpeg_adaptation = JpegAdaptation::default();
     let mut shown = None;
@@ -325,6 +326,7 @@ pub(super) fn stream(
                 Event::CanvasDeltas(value) => canvas_deltas = value,
                 Event::CanvasReplay(value) => canvas_replay = value,
                 Event::CanvasJpeg(value) => canvas_jpeg = value,
+                Event::ImageCodec(value) => image_codec = value,
                 Event::FrameAcknowledged(sequence) => acknowledged_frame = acknowledged_frame.max(sequence),
                 Event::StreamQuality([width, rate, quantization, acknowledgments]) => {
                     acknowledge_pictures = acknowledgments != 0;
@@ -411,8 +413,11 @@ pub(super) fn stream(
                 }
                 Err(error) => return Err(error),
             };
-            let view = View::new(size, canvas.unwrap_or(false), canvas_patches, canvas_deltas, canvas_replay, jpeg_enabled(canvas_jpeg, jpeg_adaptation.enabled, options.share_quality.as_deref(), quality), (frame.w, frame.h));
-            renderer.frame(frame, view, quality, output)?;
+            let image_quality = if matches!(options.share_quality.as_deref(), None | Some("auto")) {
+                image_codec.quality(quality, canvas_jpeg)
+            } else { quality };
+            let view = View::new(size, canvas.unwrap_or(false), canvas_patches, canvas_deltas, canvas_replay, jpeg_enabled(canvas_jpeg, jpeg_adaptation.enabled, options.share_quality.as_deref(), image_quality, image_codec), (frame.w, frame.h));
+            renderer.frame(frame, view, image_quality, output)?;
             frame_sequence = frame_sequence.wrapping_add(1);
             if acknowledge_pictures {
                 output.blocking_send(format!("\x1b]777;yiterm;frame={frame_sequence}\x1b\\").into_bytes())

@@ -3574,6 +3574,17 @@ impl Render for TerminalUi {
                         cx.notify();
                     })),
             );
+            let mut image_codecs = div().flex().flex_wrap().gap(px(6.));
+            for codec in ImageCodec::ALL {
+                image_codecs = image_codecs.child(
+                    Button::new(codec.label()).label(tr(codec.label())).small()
+                        .selected(self.app.share_image_codec == codec)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.app.share_image_codec = codec;
+                            cx.notify();
+                        })),
+                );
+            }
             let editor = div()
                 .flex()
                 .flex_col()
@@ -3623,6 +3634,13 @@ impl Render for TerminalUi {
                                     })),
                             ),
                     )
+                })
+                .when(!hosting, |form| {
+                    form.child(div().flex().flex_col().gap(px(6.))
+                        .child(label(tr("Image encoding")))
+                        .child(image_codecs)
+                        .child(div().text_size(rems(11. / 12.)).text_color(theme.tab_icon())
+                            .whitespace_normal().child(tr("Automatic adapts to the connection. Prefer JPEG starts compression immediately when supported; text may still use RGB. Disable JPEG keeps RGB/PNG."))))
                 })
                 .when(!hosting && !self.app.share_address.as_deref().is_some_and(direct_share::pairing::viewer::is_paired), |form| {
                     form.child(

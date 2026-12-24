@@ -30,6 +30,7 @@ pub enum Event {
     CanvasDeltas(bool),
     CanvasReplay(bool),
     CanvasJpeg(bool),
+    ImageCodec(super::ImageCodec),
     StreamQuality([usize; 4]),
     FrameAcknowledged(usize),
     #[cfg(windows)]
@@ -172,6 +173,12 @@ impl Decoder {
                 }
                 if final_byte == b'y' && text.starts_with("?9012;") {
                     return Some(Event::CanvasJpeg(matches!(text, "?9012;1$" | "?9012;2$")));
+                }
+                if final_byte == b't' && text.starts_with("?9013;") {
+                    if let Some(codec) = text[6..].parse().ok().and_then(super::ImageCodec::from_code) {
+                        return Some(Event::ImageCodec(codec));
+                    }
+                    continue;
                 }
                 if final_byte == b't' && text.starts_with("?9009;") {
                     if let Ok(sequence) = text[6..].parse::<usize>() { return Some(Event::FrameAcknowledged(sequence)); }

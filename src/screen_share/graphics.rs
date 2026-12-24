@@ -230,8 +230,13 @@ fn jpeg_suitable(rgb: &[u8]) -> bool {
 }
 
 // Fixed RGB quality choices remain RGB; automatic quality can negotiate JPEG.
-pub(super) fn jpeg_enabled(supported: bool, under_pressure: bool, preference: Option<&str>, quality: usize) -> bool {
-    supported && under_pressure && quality > 0 && matches!(preference, None | Some("auto"))
+pub(super) fn jpeg_enabled(supported: bool, under_pressure: bool, preference: Option<&str>, quality: usize, codec: super::ImageCodec) -> bool {
+    supported && quality > 0 && matches!(preference, None | Some("auto"))
+        && match codec {
+            super::ImageCodec::Auto => under_pressure,
+            super::ImageCodec::Jpeg => true,
+            super::ImageCodec::Rgb => false,
+        }
 }
 
 // Observe end-to-end pressure (bounded output writes plus ACK backpressure),

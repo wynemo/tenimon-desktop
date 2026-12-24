@@ -16,6 +16,31 @@ pub mod unlock;
 #[cfg(windows)]
 pub mod windows;
 
+/// Viewer preference; JPEG remains conditional on peer support and host policy.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, clap::ValueEnum)]
+#[serde(rename_all = "snake_case")]
+pub enum ImageCodec {
+    #[default]
+    Auto,
+    Jpeg,
+    Rgb,
+}
+impl ImageCodec {
+    pub const ALL: [Self; 3] = [Self::Auto, Self::Jpeg, Self::Rgb];
+    pub fn label(self) -> &'static str {
+        match self { Self::Auto => "Automatic", Self::Jpeg => "Prefer JPEG", Self::Rgb => "Disable JPEG" }
+    }
+    pub fn code(self) -> usize {
+        match self { Self::Auto => 0, Self::Jpeg => 1, Self::Rgb => 2 }
+    }
+    pub fn from_code(code: usize) -> Option<Self> {
+        Self::ALL.into_iter().find(|codec| codec.code() == code)
+    }
+    pub(super) fn quality(self, quality: usize, supported: bool) -> usize {
+        if self == Self::Jpeg && supported { quality.max(1) } else { quality }
+    }
+}
+
 #[derive(Args, Clone, Debug)]
 pub struct Options {
     /// Share a screen as Kitty graphics (macOS 13+, Windows or Linux X11).
@@ -372,6 +397,7 @@ mod macos {
         canvas_deltas: bool,
         canvas_replay: bool,
         canvas_jpeg: bool,
+        image_codec: ImageCodec,
         stream_quality: Option<[usize; 4]>,
         acknowledged_frame: usize,
         source: (usize, usize),
@@ -473,6 +499,9 @@ mod macos {
                                 }
                                 Event::CanvasReplay(supported) => {
                                     v.lock().unwrap().canvas_replay = supported;
+                                }
+                                Event::ImageCodec(codec) => {
+                                    v.lock().unwrap().image_codec = codec;
                                 }
                                 Event::CanvasJpeg(supported) => {
                                     v.lock().unwrap().canvas_jpeg = supported;
@@ -759,7 +788,10 @@ mod macos {
                     continue; // Keep native capture's latest slot fresh; do not queue more old pictures.
                 }
                 let ack_delay = ack_blocked_since.take().map_or(Duration::ZERO, |since| since.elapsed());
-                let jpeg = jpeg_enabled(input.canvas_jpeg, jpeg_adaptation.enabled, o.share_quality.as_deref(), quality);
+                let image_quality = if matches!(o.share_quality.as_deref(), None | Some("auto")) {
+                    input.image_codec.quality(quality, input.canvas_jpeg)
+                } else { quality };
+                let jpeg = jpeg_enabled(input.canvas_jpeg, jpeg_adaptation.enabled, o.share_quality.as_deref(), image_quality, input.image_codec);
                 let (frame, error) = {
                     let mut slot = latest.lock().unwrap();
                     (slot.0.take(), slot.1.take())
@@ -829,7 +861,7 @@ mod macos {
                         origin.1
                     );
                 }
-                let reset = old_encoding != Some((quality, jpeg))
+                let reset = old_encoding != Some((image_quality, jpeg))
                     || canvas != old_canvas
                     || canvas_patches != old_canvas_patches
                     || grid != old_grid
@@ -847,7 +879,7 @@ mod macos {
                 let started = Instant::now();
                 out.write_all(b"\x1b[?2026h")?;
                 if reset {
-                    tracing::info!(jpeg, quality, "Rebuild screen image baseline");
+                    tracing::info!(jpeg, quality=image_quality, codec=?input.image_codec, "Rebuild screen image baseline");
                     delete(&mut out, count)?;
                     previous = None;
                     cached_placements.clear();
@@ -858,7 +890,7 @@ mod macos {
                 old_grid = grid;
                 old_canvas = canvas;
                 old_canvas_patches = canvas_patches;
-                old_encoding = Some((quality, jpeg));
+                old_encoding = Some((image_quality, jpeg));
                 let (nx, ny) = grid;
                 let dirty_tiles = dirty_tiles(frame, previous.as_deref(), grid);
                 let mut tiles = Vec::new();
@@ -893,7 +925,7 @@ mod macos {
                         }
                         let mut tile =
                             tile_layout(id, ix, iy, grid, geo, origin, (frame.w, frame.h), canvas);
-                        let damage = tile.capture(frame, previous.as_deref().filter(|_| canvas_patches), input.canvas_deltas && quality == 0);
+                        let damage = tile.capture(frame, previous.as_deref().filter(|_| canvas_patches), input.canvas_deltas && image_quality == 0);
                         total_candidate_pixels += damage.candidate_pixels;
                         total_uploaded_pixels += damage.uploaded_pixels;
                         total_changed_pixels += damage.changed_pixels;
@@ -904,9 +936,9 @@ mod macos {
                 count = id;
                 // At most four workers and four compressed tiles resident at once.
                 for batch in tiles.chunks_mut(4) {
-                    let encoded = encoders.batch(batch, quality, jpeg)?;
+                    let encoded = encoders.batch(batch, image_quality, jpeg)?;
                     for image in encoded {
-                        let sent = replay.send(&mut out, image, quality)?;
+                        let sent = replay.send(&mut out, image, image_quality)?;
                         total_delta_tiles += usize::from(sent.delta_saved_bytes > 0);
                         total_delta_saved_bytes += sent.delta_saved_bytes;
                         total_bytes += sent.bytes;

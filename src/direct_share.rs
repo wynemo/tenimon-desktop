@@ -27,6 +27,7 @@ use tokio::{
     time::{interval, timeout},
 };
 use zeroize::Zeroizing;
+use tenimon::screen_share::ImageCodec;
 
 const ALPN: &[u8] = b"yiterm-screen/4";
 const DESKTOP_SIZE: u8 = 4;
@@ -165,6 +166,8 @@ pub struct ConnectionProfile {
     pub peer_summary: Option<String>,
     #[serde(default)]
     pub virtual_display: bool,
+    #[serde(default)]
+    pub image_codec: ImageCodec,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub desktop_resolution: Option<[u16; 3]>,
     #[serde(default)]
@@ -196,6 +199,7 @@ fn load_profiles(path: &Path) -> Result<Vec<ConnectionProfile>> {
                         peer_summary: None,
                         address,
                         virtual_display: false,
+                        image_codec: ImageCodec::Auto,
                         desktop_resolution: None,
                         proxy: ProxyOptions::default(),
                     },
@@ -235,7 +239,7 @@ pub fn forget_connection(id: &str) -> Result<()> {
     })
 }
 
-fn remember_address(directory: &Path, address: &str, proxy: &ProxyOptions, virtual_display: bool) -> Result<()> {
+fn remember_address(directory: &Path, address: &str, proxy: &ProxyOptions, virtual_display: bool, image_codec: ImageCodec) -> Result<()> {
     update_profiles(directory, |profiles| {
         // Explicitly saved profiles keep their names and independent proxy settings.
         if let Some(index) = profiles.iter().position(|saved| {
@@ -255,6 +259,7 @@ fn remember_address(directory: &Path, address: &str, proxy: &ProxyOptions, virtu
                     name: address.to_owned(),
                     address: address.to_owned(),
                     virtual_display,
+                    image_codec,
                     desktop_resolution: None,
                     proxy: ProxyOptions {
                         address: proxy.address.trim().to_owned(),
@@ -361,6 +366,7 @@ pub struct Client {
     pub title: String,
     pub proxy: ProxyOptions,
     pub virtual_display: bool,
+    pub image_codec: ImageCodec,
     input: mpsc::Sender<Zeroizing<Vec<u8>>>,
     size: watch::Sender<PtySize>,
     desktop_size: watch::Sender<Option<[u16; 3]>>,
@@ -376,7 +382,7 @@ enum StopReason {
 type Output = mpsc::Receiver<Vec<u8>>;
 
 impl Client {
-    pub fn start(address: String, proxy: ProxyOptions, size: PtySize, virtual_display: bool) -> Result<(Self, Output)> {
+    pub fn start(address: String, proxy: ProxyOptions, size: PtySize, virtual_display: bool, image_codec: ImageCodec) -> Result<(Self, Output)> {
         let target = pairing::viewer::prepare(&address)?;
         if target.is_none() { parse_endpoint(&address).context("Enter a host and port, for example 192.168.1.20:9443")?; }
         else { ensure!(proxy.address.trim().is_empty(), "Tailcat connections do not use a SOCKS5 proxy"); }
@@ -417,7 +423,7 @@ impl Client {
                         Ok(StopReason::InputQueueFull) => Err(anyhow::anyhow!(INPUT_QUEUE_FULL)),
                         _ => return,
                     },
-                    result = connect(&address, &worker_proxy, rx, sizes, desktop_sizes, &output, virtual_display, clipboard_report, target) => result,
+                    result = connect(&address, &worker_proxy, rx, sizes, desktop_sizes, &output, virtual_display, image_codec, clipboard_report, target) => result,
                 };
                 let message = match result {
                     Ok(()) => "Tenimon sharing ended".to_owned(),
@@ -437,6 +443,7 @@ impl Client {
                 title,
                 proxy,
                 virtual_display,
+                image_codec,
                 input,
                 size,
                 desktop_size,
@@ -479,6 +486,7 @@ impl Client {
                         name: self.address.clone(),
                         address: self.address.clone(),
                         virtual_display: true,
+                        image_codec: self.image_codec,
                         desktop_resolution: resolution,
                         proxy: self.proxy.clone(),
                     });
@@ -548,6 +556,7 @@ async fn connect(
     mut desktop_sizes: watch::Receiver<Option<[u16; 3]>>,
     output: &mpsc::Sender<Vec<u8>>,
     virtual_display: bool,
+    image_codec: ImageCodec,
     status: clipboard::Status,
     target: Option<pairing::viewer::Target>,
 ) -> Result<()> {
@@ -593,7 +602,7 @@ async fn connect(
         "Tenimon protocol mismatch; update both the viewer and sharing process"
     );
     if target.is_none() {
-    if let Err(error) = remember_address(&directory, address, proxy, virtual_display) {
+    if let Err(error) = remember_address(&directory, address, proxy, virtual_display, image_codec) {
         tracing::warn!(%error, "Cannot save Tenimon connection history");
     }
     }
@@ -626,6 +635,11 @@ async fn connect(
         } else { None };
         (header[0] == 1, clipboard)
     };
+    if paired {
+        if let Err(error) = remember_address(&directory, address, proxy, virtual_display, image_codec) {
+            tracing::warn!(%error, "Cannot save paired viewer image settings");
+        }
+    }
     tracing::info!(protocol = "yiterm-screen/4", virtual_display, clipboard = clipboard.is_some(), "Tenimon viewer connected");
     let (mut reader, mut writer) = tokio::io::split(tls);
     let receive = async {

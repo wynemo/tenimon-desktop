@@ -8,6 +8,7 @@ mod program_status;
 mod i18n;
 use i18n::{language, set_language, tr};
 use tenimon::settings::Language;
+use tenimon::screen_share::ImageCodec;
 #[cfg(not(target_os = "linux"))]
 mod profiling;
 #[cfg(target_os = "linux")]
@@ -79,6 +80,9 @@ struct Args {
     share_connect: Option<String>,
     #[arg(skip)]
     share_virtual_display: bool,
+    /// Image encoding preference for the connected screen viewer.
+    #[arg(long, value_enum, default_value = "auto", requires = "share_connect")]
+    share_image_codec: ImageCodec,
     #[command(flatten)]
     share_proxy: direct_share::ProxyOptions,
     /// Connect directly to this OpenSSH host (remote shell must be POSIX).
@@ -249,6 +253,7 @@ impl TerminalSession {
                 args.share_proxy.clone(),
                 initial_size,
                 args.share_virtual_display,
+                args.share_image_codec,
             )?;
             (
                 TerminalTransport::Direct(client),
@@ -371,7 +376,11 @@ impl TerminalSession {
             term,
             programs: Default::default(),
             parser: Processor::new(),
-            graphics: kitty::Graphics::new(graphics_enabled, repaint.clone()),
+            graphics: {
+                let mut graphics = kitty::Graphics::new(graphics_enabled, repaint.clone());
+                if args.share_connect.is_some() { graphics.image_codec = args.share_image_codec; }
+                graphics
+            },
             mouse_modes: mouse::MouseModes::default(),
             #[cfg(unix)]
             mouse_group: None,
@@ -1187,6 +1196,7 @@ struct TerminalApp {
     share_selected: Option<String>,
     share_name: String,
     share_virtual_display: bool,
+    share_image_codec: ImageCodec,
     share_proxy: direct_share::ProxyOptions,
     #[cfg(target_os = "linux")]
     share_host_dialog: bool,
@@ -1296,6 +1306,7 @@ impl TerminalApp {
             share_selected: None,
             share_name: String::new(),
             share_virtual_display: false,
+            share_image_codec: ImageCodec::Auto,
             #[cfg(target_os = "linux")]
             share_host_dialog: false,
             #[cfg(target_os = "linux")]
@@ -1453,6 +1464,7 @@ impl TerminalApp {
                         for server in &mut paired {
                             if let Some(saved) = profiles.iter().find(|p| p.address == server.address) {
                                 server.virtual_display = saved.virtual_display;
+                                server.image_codec = saved.image_codec;
                                 server.desktop_resolution = saved.desktop_resolution;
                             }
                         }
@@ -1484,6 +1496,7 @@ impl TerminalApp {
         } else {
             self.new_share_connection();
             self.share_proxy = self.args.share_proxy.clone();
+            self.share_image_codec = self.args.share_image_codec;
         }
         self.error = load_error;
     }
@@ -1492,6 +1505,7 @@ impl TerminalApp {
         self.share_selected = None;
         self.share_name.clear();
         self.share_virtual_display = false;
+        self.share_image_codec = ImageCodec::Auto;
         self.share_address = Some(String::new());
         self.share_proxy = direct_share::ProxyOptions::default();
         self.error = None;
@@ -1504,6 +1518,7 @@ impl TerminalApp {
         self.share_address = Some(profile.address.clone());
         self.share_proxy = profile.proxy.clone();
         self.share_virtual_display = profile.virtual_display;
+        self.share_image_codec = profile.image_codec;
         self.error = None;
     }
 
@@ -1527,6 +1542,7 @@ impl TerminalApp {
             address,
             peer_summary: self.share_selected.as_ref().and_then(|id| self.share_recent.iter().find(|p| &p.id == id)).and_then(|p| p.peer_summary.clone()),
             virtual_display: self.share_virtual_display,
+            image_codec: self.share_image_codec,
             desktop_resolution: None,
             proxy: direct_share::ProxyOptions {
                 address: self.share_proxy.address.trim().to_owned(),
@@ -1574,6 +1590,7 @@ impl TerminalApp {
         address: String,
         proxy: direct_share::ProxyOptions,
         virtual_display: bool,
+        image_codec: ImageCodec,
     ) -> Result<TerminalSession> {
         let mut args = self.args.clone();
         args.ssh = None;
@@ -1582,6 +1599,7 @@ impl TerminalApp {
         args.share_connect = Some(address);
         args.share_proxy = proxy;
         args.share_virtual_display = virtual_display;
+        args.share_image_codec = image_codec;
         TerminalSession::new(&args, None, None, &self.shell_settings)
     }
 
@@ -1590,7 +1608,7 @@ impl TerminalApp {
         let TerminalTransport::Direct(client) = &pane.transport else {
             return;
         };
-        match self.new_share_session(client.address.clone(), client.proxy.clone(), client.virtual_display) {
+        match self.new_share_session(client.address.clone(), client.proxy.clone(), client.virtual_display, client.image_codec) {
             Ok(mut session) => {
                 session.parser.advance(
                     &mut session.term,
@@ -1617,7 +1635,7 @@ impl TerminalApp {
         let Some(address) = self.share_address.clone() else {
             return;
         };
-        let result = self.new_share_session(address.trim().to_owned(), self.share_proxy.clone(), self.share_virtual_display);
+        let result = self.new_share_session(address.trim().to_owned(), self.share_proxy.clone(), self.share_virtual_display, self.share_image_codec);
         match result {
             Ok(session) => {
                 self.share_address = None;

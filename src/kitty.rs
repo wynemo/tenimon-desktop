@@ -163,6 +163,7 @@ struct Reception {
 
 pub struct Graphics {
     pub enabled: bool,
+    pub image_codec: tenimon::screen_share::ImageCodec,
     reception: Reception,
     repaint: Arc<super::Repaint>,
     anonymous: std::collections::BTreeSet<u32>,
@@ -192,6 +193,7 @@ impl Graphics {
     pub fn new(enabled: bool, repaint: Arc<super::Repaint>) -> Self {
         Self {
             enabled,
+            image_codec: Default::default(),
             reception: Reception::default(),
             repaint,
             anonymous: Default::default(),
@@ -461,8 +463,11 @@ impl Graphics {
                     ));
                     term.graphics_reply(format!(
                         "\x1b[?9012;{}$y",
-                        if self.enabled { 1 } else { 0 }
+                        if self.enabled && self.image_codec != tenimon::screen_share::ImageCodec::Rgb { 1 } else { 0 }
                     ));
+                    if self.enabled {
+                        term.graphics_reply(format!("\x1b[?9013;{}t", self.image_codec.code()));
+                    }
                 }
                 Action::CellCountQuery => {
                     term.graphics_reply(format!(

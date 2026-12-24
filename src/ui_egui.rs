@@ -1441,6 +1441,13 @@ impl eframe::App for TerminalApp {
                         }
                         if !hosting {
                             ui.checkbox(&mut self.share_virtual_display, tr("Mac virtual display"));
+                            ui.label(tr("Image encoding"));
+                            ui.horizontal_wrapped(|ui| {
+                                for codec in ImageCodec::ALL {
+                                    ui.selectable_value(&mut self.share_image_codec, codec, tr(codec.label()));
+                                }
+                            });
+                            ui.small(tr("Automatic adapts to the connection. Prefer JPEG starts compression immediately when supported; text may still use RGB. Disable JPEG keeps RGB/PNG."));
                             ui.add_space(4.0);
                             if !paired { egui::Frame::group(ui.style()).inner_margin(14.0).show(ui, |ui| {
                                 ui.strong(tr("SOCKS5 proxy"));

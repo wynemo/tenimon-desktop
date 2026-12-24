@@ -121,6 +121,7 @@ pub fn profiles() -> Result<Vec<ConnectionProfile>> {
             )),
             address: format!("paired:{}", s.id),
             virtual_display: false,
+            image_codec: tenimon::screen_share::ImageCodec::Auto,
             desktop_resolution: None,
             proxy: ProxyOptions::default(),
         })

@@ -667,6 +667,10 @@ tenimon --share-connect desktop.example.com:9443 --share-socks5 127.0.0.1:1080
 
 Windows PowerShell 使用 `$env:TENIMON_SOCKS5_USER = "username"` 和 `$env:TENIMON_SOCKS5_PASSWORD = "password"` 设置认证信息，再运行同样的命令。也支持 `--share-socks5-user` 和 `--share-socks5-password`，推荐使用环境变量以避免密码出现在进程参数中。SOCKS5 的用户名/密码认证本身不加密，TLS 从 CONNECT 成功后开始。
 
+连接窗口中的 **Image encoding / 图像编码** 提供 **Automatic / 自动**、**Prefer JPEG / 优先 JPEG**、**Disable JPEG / 禁用 JPEG**。自动模式按发送压力启用 JPEG；优先 JPEG 在双方支持时无需等待拥塞，立即尝试对合适图块做有损压缩；禁用 JPEG 继续使用 RGB/PNG（仍可采用原有颜色量化，不等于固定无损）。文字、纯色、小补丁及压缩收益不足的图块仍可保留 RGB。共享端显式指定的 `--share-quality lossless` 或固定 RGB 档位优先，不被观看端覆盖。
+
+编码选项在 **Save** 或 **Connect** 时随所选连接保存；旧配置默认自动。IP、SOCKS5 和已配对连接使用相同设置，重新连接沿用原会话的选择；修改保存项不会改变已经建立的连接。命令行观看端可用 `--share-connect HOST:PORT --share-image-codec auto|jpeg|rgb`。Tab 右键的 **连接信息** 同时展示编码偏好和实际接收的编码／JPEG 计数；选择优先 JPEG 并不代表每个图块都使用 JPEG。优先 JPEG 的显式请求需要共享端也更新；旧共享端可忽略该请求，继续原有自动策略。禁用 JPEG 会撤回 JPEG 能力通告，因此同样兼容上一版支持 JPEG 的共享端。
+
 连接配置分别保存名称、目标地址、SOCKS5 代理地址和用户名；每个连接可使用不同代理，同一目标也可建立多个配置。代理密码仅随该连接保留在本次进程内存中，不写入文件或日志，重启后需重新填写。**Pane → Reconnect** 沿用该会话建立时的代理及认证信息。
 
 ### Linux 共享给 Windows
@@ -1270,7 +1274,13 @@ JPEG 使用私有 `f=101`，携带 `s/v` 尺寸，沿用 Base64 分块与现有�
 核对 JPEG 内部尺寸与声明尺寸，并沿用 8192 像素边长及 64 MiB 图片预算。
 此格式不是标准 Kitty 协议；旧版 Tenimon 和普通 Kitty 观看端保持原有 RGB 路径。
 
-默认／`--share-quality auto` 模式以编码、写出以及 ACK 背压等待的总耗时作为压力
+观看端在画布查询回复中附带 `CSI ?9013;<mode>t` 请求编码策略：0 自动、1 优先
+JPEG、2 禁用 JPEG。共享端只接受这三个值，配对网关同样限制为精确合法回复。
+禁用 JPEG 还使 `CSI ?9012` 回复变为不支持；只有双方支持 JPEG 且共享端未固定
+RGB 画质时才接受优先 JPEG；原本无损时从质量 80 起步，已处于降级状态时
+沿用对应的 60／40 档。编码方式及实际编码画质变化仍重建完整画布基准。
+
+观看端为自动、共享端为默认／`--share-quality auto` 时，以编码、写出以及 ACK 背压等待的总耗时作为压力
 信号，不做额外测速。连续观测超过目标帧预算两倍至少 2 秒后允许 JPEG；连续
 低于目标预算至少 15 秒后退出 JPEG，尝试恢复清晰画面。临界区间重置驻留计时，
 避免一次延迟尖峰触发 JPEG。该指标也包含 CPU 编码开销，不代表纯网络带宽。
