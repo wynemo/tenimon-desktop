@@ -140,7 +140,7 @@ CI 在 Release 缓存内记录各 vendor crate 的内容摘要及文件、目录
 
 ### macOS 系统菜单
 
-macOS 使用屏幕顶部的系统菜单栏：Tenimon 菜单包含 About、Settings 和退出，Pane 提供分栏、关闭与重连，Tools 提供连接、共享与打开日志。窗口内不再显示菜单行；共享状态和 Git / Files 开关位于标签栏。Windows 保留窗口内菜单。
+macOS 使用屏幕顶部的系统菜单栏：Tenimon 菜单包含 About、Settings 和退出，Pane 提供分栏、关闭与重连，Sharing 提供连接、共享与设备管理，Tools 提供打开日志。窗口内不再显示菜单行；共享状态和 Git / Files 开关位于标签栏。Windows 和 Linux 的 Sharing 菜单位于窗口内的 Pane 和 Tools 之间。
 
 ### Linux / macOS SSH 与 shell 环境
 
@@ -512,7 +512,7 @@ CI 固定使用 Rust `1.100.1`，避免浮动 `stable` 自动升级导致依赖�
 
 Cargo 按目标平台声明依赖：Linux 不编译 GPUI；Windows / macOS 不编译 eframe、egui-winit 或 glutin。Linux 使用 `vendor/eframe`、`vendor/egui-winit` 和 `vendor/glutin` 的原有补丁；所有平台共用 `vendor/alacritty_terminal` 的 Unicode 修复。发布包按平台携带相应界面后端许可证。
 
-界面保留 Settings / Pane / Tools / About 菜单、标签栏、底部 Paste 与状态栏，以及原有设置和 About 弹窗。终端标签并排排列，细线分隔，当前标签顶部有蓝色指示线。当前标签和鼠标悬停的标签显示关闭按钮。标签有最小宽度，较长标题可撑宽标签，截断后可悬停查看完整标题。新建本地会话的初始标题取自 Shell 程序名，终端可更新会话标题，也可通过右键菜单重命名标签。终端内容区直接显示终端网格，不再显示分栏标题和关闭按钮。GPUI 的 `EntityInputHandler` 接收文字与输入法预编辑 / 提交；Linux 保留 egui 的原有输入处理。
+界面保留 Settings / Pane / Sharing / Tools / About 菜单、标签栏、底部 Paste 与状态栏，以及原有设置和 About 弹窗。终端标签并排排列，细线分隔，当前标签顶部有蓝色指示线。当前标签和鼠标悬停的标签显示关闭按钮。标签有最小宽度，较长标题可撑宽标签，截断后可悬停查看完整标题。新建本地会话的初始标题取自 Shell 程序名，终端可更新会话标题，也可通过右键菜单重命名标签。终端内容区直接显示终端网格，不再显示分栏标题和关闭按钮。GPUI 的 `EntityInputHandler` 接收文字与输入法预编辑 / 提交；Linux 保留 egui 的原有输入处理。
 
 远程桌面输入时，输入法候选窗和预编辑文字显示在当前分栏内最后一次鼠标位置附近；鼠标离开后保留该位置，分栏缩放或移动时按相对位置换算。尚未记录鼠标位置时回退到终端光标，普通终端继续跟随终端光标。此定位无需远端回传文字插入光标坐标。
 
@@ -630,7 +630,7 @@ fallbacks = [] # 按顺序填写已安装的字体名称
 
 ## Tenimon 直连屏幕共享
 
-共享端支持 Windows 10 / 11、macOS 13+ 和 Linux X11。在共享端的 Tenimon 中打开 **Tools → Start Tenimon Sharing…**，填写监听地址和端口，再选择 **Allow Control** 或 **View Only**。例如 `0.0.0.0:9443` 监听所有 IPv4 网卡。观看端打开 **Tools → Connect to Tenimon…**，填写共享端实际可达的地址（例如 `192.168.1.20:9443`），画面会在新标签页打开。IPv6 地址用方括号包住，例如 `[fd00::20]:9443`。每次允许一个观看者，关闭观看分栏或按 **Ctrl+]** 结束连接。通过 **Tools → Stop Tenimon Sharing** 或在监听终端按 **Ctrl+C** 停止共享。
+共享端支持 Windows 10 / 11、macOS 13+ 和 Linux X11。在共享端的 Tenimon 中打开 **Sharing → Start Tenimon Sharing…**，填写监听地址和端口，再选择 **Allow Control** 或 **View Only**。例如 `0.0.0.0:9443` 监听所有 IPv4 网卡。观看端打开 **Sharing → Connect to Tenimon…**，填写共享端实际可达的地址（例如 `192.168.1.20:9443`），画面会在新标签页打开。IPv6 地址用方括号包住，例如 `[fd00::20]:9443`。每次允许一个观看者，关闭观看分栏或按 **Ctrl+]** 结束连接。通过 **Sharing → Stop Tenimon Sharing** 或在监听终端按 **Ctrl+C** 停止共享。
 
 ### 直连双向剪贴板（macOS / Windows）
 
@@ -650,7 +650,7 @@ fallbacks = [] # 按顺序填写已安装的字体名称
 
 ### 通过 SOCKS5 连接
 
-观看端在 **Tools → Connect to Tenimon…** 的 SOCKS5 proxy 中填写 `127.0.0.1:1080` 或 `socks5://127.0.0.1:1080`；留空为直连。需要认证时同时填写 Proxy username 和 Proxy password；不需要认证则两项都留空。代理配置只用于观看端连接 Tenimon 共享服务，不影响 SSH、Mosh 或共享端监听。
+观看端在 **Sharing → Connect to Tenimon…** 的 SOCKS5 proxy 中填写 `127.0.0.1:1080` 或 `socks5://127.0.0.1:1080`；留空为直连。需要认证时同时填写 Proxy username 和 Proxy password；不需要认证则两项都留空。代理配置只用于观看端连接 Tenimon 共享服务，不影响 SSH、Mosh 或共享端监听。
 
 目标和代理均支持 IPv4、IPv6（加方括号）及域名，例如 `desktop.example.com:9443`、`[fd00::20]:9443`。通过代理连接时，目标域名由代理解析，代理自身的域名在本机解析。代理认证或 CONNECT 失败会显示错误，不回退直连；TCP 连接、代理协商和 TLS 握手共用 10 秒连接期限。画面、键鼠输入及心跳沿同一 TLS 通道传输。
 
@@ -675,7 +675,7 @@ Windows PowerShell 使用 `$env:TENIMON_SOCKS5_USER = "username"` 和 `$env:TENI
 
 ### Linux 共享给 Windows
 
-在 Linux 上登录 X11 桌面，然后在 Tenimon 中选择 **Tools → Start Tenimon Sharing…**。用默认端口时，Windows 在 **Tools → Connect to Tenimon…** 填写 Linux 的实际局域网 IP 和端口，例如 `192.168.1.20:9443`。Linux 的防火墙需允许 Windows 访问所选 TCP 端口。也可以在 Linux 桌面终端运行以下命令：
+在 Linux 上登录 X11 桌面，然后在 Tenimon 中选择 **Sharing → Start Tenimon Sharing…**。用默认端口时，Windows 在 **Sharing → Connect to Tenimon…** 填写 Linux 的实际局域网 IP 和端口，例如 `192.168.1.20:9443`。Linux 的防火墙需允许 Windows 访问所选 TCP 端口。也可以在 Linux 桌面终端运行以下命令：
 
 ```sh
 ./tenimon --share-screen --share-list
@@ -1005,7 +1005,7 @@ GPUI 观看端将浮动框的拖动状态放在独立视图中；拖动只更新
 
 成功开始虚拟屏采集时，日志记录实际采集的虚拟屏 ID、镜像源 ID 和输出像素尺寸。创建／注册／布局失败日志会指出阶段、系统错误码、虚拟屏 ID 和实际尺寸；辅助进程错误返回到客户端，初次失败会尝试恢复原主屏。失败的尺寸请求不会留在成功缓存中，后续可重新请求。
 
-调整模式失败但自有虚拟屏仍有有效桌面时，保留当前模式并报告实际尺寸。辅助进程超过 16 秒不回复时终止该进程，丢弃失效的请求通道，避免迟到的回复被误配给下一次尺寸请求；后续请求可重新创建辅助进程。准备失败时发送完整错误并关闭 TLS。更新辅助进程后，当前卡住的旧进程需要通过 Tools → Stop Tenimon Sharing，再 Start Tenimon Sharing… 重新建立；停止共享会释放其虚拟屏。
+调整模式失败但自有虚拟屏仍有有效桌面时，保留当前模式并报告实际尺寸。辅助进程超过 16 秒不回复时终止该进程，丢弃失效的请求通道，避免迟到的回复被误配给下一次尺寸请求；后续请求可重新创建辅助进程。准备失败时发送完整错误并关闭 TLS。更新辅助进程后，当前卡住的旧进程需要通过 Sharing → Stop Tenimon Sharing，再 Start Tenimon Sharing… 重新建立；停止共享会释放其虚拟屏。
 
 本次虚拟屏镜像方向与采集目标修正已通过本机 macOS Release 构建，仍需在实际多屏 Mac 上确认镜像虚拟屏是否出现在 ScreenCaptureKit 可采集列表及画面、尺寸更新、解锁恢复是否正常。此前 iPad 连接成功的确认不覆盖本次多屏采集修正。没有新增或运行测试；Windows CI、实际锁屏解锁和多屏连接未在本次修改中验证。
 
@@ -1087,7 +1087,7 @@ Server 自动发出一段新的随机数据，客户端用保存的设备凭据�
 
 每条记录保存机器名称、本地备注、操作系统及版本、Tenimon 版本、首次加入时间、最近连接时间、观看 / 控制权限，以及当前是否连接。Server 的加入时间以 Server 保存授权成功的时间为准。名称和操作系统由对端上报，只作为展示信息；识别授权靠设备凭据，不靠名称或 IP 地址。
 
-macOS / Windows 使用两个独立窗口：**Sharing QR Code…** 显示共享二维码，**Paired Devices…** 管理已配对设备。窗口采用与 About 相同的原生标题栏和关闭方式，不再覆盖终端。重复点击菜单会激活已打开的窗口；关闭二维码窗口不停止共享，可从菜单再次打开。设备窗口在未开启共享时也可查看保存的设备、修改备注和权限、移除授权；共享时额外显示在线状态并支持断开连接。macOS 的共享入口集中在屏幕顶部独立的 **Sharing** 菜单，二维码为 **Sharing → Sharing QR Code…**，设备管理为 **Sharing → Paired Devices…**；Windows 使用窗口内的 Tools 菜单。Linux 仍从 **Tools → Shared Devices & QR Code…** 打开合并面板。
+macOS / Windows 使用两个独立窗口：**Sharing QR Code…** 显示共享二维码，**Paired Devices…** 管理已配对设备。窗口采用与 About 相同的原生标题栏和关闭方式，不再覆盖终端。重复点击菜单会激活已打开的窗口；关闭二维码窗口不停止共享，可从菜单再次打开。设备窗口在未开启共享时也可查看保存的设备、修改备注和权限、移除授权；共享时额外显示在线状态并支持断开连接。macOS 的共享入口集中在屏幕顶部独立的 **Sharing** 菜单，二维码为 **Sharing → Sharing QR Code…**，设备管理为 **Sharing → Paired Devices…**；Windows 使用窗口内的 Tools 菜单。Linux 仍从 **Sharing → Shared Devices & QR Code…** 打开合并面板。
 
 Server 列表管理“哪些客户端可以看我”；客户端列表保存“我连接过的 Server”。Server 移除客户端代表撤销授权，客户端删除自己的列表记录只代表本机忘记这台 Server。
 
@@ -1146,7 +1146,7 @@ use_tailcat = false
 二维码编码 `tenimon://tenimon/connect?v=2&address=…&port=…&name=…&mode=standard&invitation=…&expires=…&secret=…&fingerprint=…`，
 参数按 URL 规则编码，Tailcat 地址区分大小写且含秘密，不能公开或写入日志。
 **Copy connection link** 可用于无法扫码的设备，完整链接不在卡片内展开；二维码以整数模块缩放紧凑显示。可拖动标题栏移动卡片，窗口变小时卡片限制在可视范围并支持纵向滚动。右上角关闭按钮隐藏二维码，菜单
-**Tools → Shared Devices & QR Code…** 可重新打开；**New code** 只更换一次性邀请，旧邀请立即失效，helper 和已配对设备保持不变；**Stop sharing** 同时停止本地服务、认证入口和穿透 helper。
+Linux 上可通过 **Sharing → Shared Devices & QR Code…** 重新打开设备与二维码窗口，macOS 和 Windows 上可通过 **Sharing → Sharing QR Code…** 重新打开二维码窗口；**New code** 只更换一次性邀请，旧邀请立即失效，helper 和已配对设备保持不变；**Stop sharing** 同时停止本地服务、认证入口和穿透 helper。
 应用退出或崩溃关闭 helper stdin 后也会停止共享；长期隧道身份和设备凭据加密保留，下次启动共享时恢复。
 
 源码构建先安装 Go，然后运行：

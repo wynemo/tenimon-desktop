@@ -1075,14 +1075,15 @@ impl eframe::App for TerminalApp {
                         ctx.request_repaint();
                     }
                 });
-                ui.menu_button(tr("Tools"), |ui| {
+                ui.menu_button(tr("Sharing"), |ui| {
                     if ui.button(tr("Connect to Tenimon…")).clicked() {
                         self.share_host_dialog = false;
                         self.begin_connect_share();
                         share_started = true;
                         ui.close();
                     }
-                    if self.share_host.is_some() && ui.button("Shared Devices & QR Code…").clicked() {
+                    ui.separator();
+                    if self.share_host.is_some() && ui.button(tr("Shared Devices & QR Code…")).clicked() {
                         if let Some(host) = &mut self.share_host { host.pairing_visible = true; }
                         ui.close();
                     }
@@ -1101,6 +1102,8 @@ impl eframe::App for TerminalApp {
                         share_started = true;
                         ui.close();
                     }
+                });
+                ui.menu_button(tr("Tools"), |ui| {
                     if ui.button(tr("Open Log File")).clicked() {
                         if let Err(error) = logging::open_current_file(&self.log_directory) {
                             self.error = Some(format!("{error:#}"));

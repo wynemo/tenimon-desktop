@@ -466,6 +466,7 @@ impl PaneLayout {
 #[derive(Clone, Copy, PartialEq)]
 enum Menu {
     Pane,
+    Sharing,
     Tools,
 }
 
@@ -526,7 +527,7 @@ pub(super) struct TerminalUi {
     shell_environment_error: Option<String>,
     _settings_subscriptions: Vec<gpui::Subscription>,
     menu: Option<Menu>,
-    menu_anchors: std::rc::Rc<std::cell::Cell<[gpui::Point<Pixels>; 2]>>,
+    menu_anchors: std::rc::Rc<std::cell::Cell<[gpui::Point<Pixels>; 3]>>,
     context_anchor: UiPoint<Pixels>,
     ime_selection: Range<usize>,
     #[cfg(windows)]
@@ -2538,10 +2539,12 @@ impl Render for TerminalUi {
             .gap(px(4.))
             .px(px(6.))
             .on_children_prepainted(move |bounds, _, _| {
-                // Settings, Pane, and Tools are laid out inside the right panel.
+                // Settings, Pane, Sharing, and Tools are laid out inside the right panel.
                 // Use their window coordinates, including the resizable sidebar.
-                if let (Some(pane), Some(tools)) = (bounds.get(1), bounds.get(2)) {
-                    menu_anchors.set([pane.bottom_left(), tools.bottom_left()]);
+                if let (Some(pane), Some(sharing), Some(tools)) =
+                    (bounds.get(1), bounds.get(2), bounds.get(3))
+                {
+                    menu_anchors.set([pane.bottom_left(), sharing.bottom_left(), tools.bottom_left()]);
                 }
             })
             .when(!cfg!(target_os = "macos"), |menu| {
@@ -2554,6 +2557,13 @@ impl Render for TerminalUi {
                         None
                     } else {
                         Some(Menu::Pane)
+                    };
+                }))
+                .child(self.menu_button("sharing-menu", tr("Sharing"), cx, |this, _, _| {
+                    this.menu = if this.menu == Some(Menu::Sharing) {
+                        None
+                    } else {
+                        Some(Menu::Sharing)
                     };
                 }))
                 .child(self.menu_button("tools-menu", tr("Tools"), cx, |this, _, _| {
@@ -3214,7 +3224,7 @@ impl Render for TerminalUi {
         }
         if let Some(panel) = self.virtual_screen_panel(window, cx) { root = root.child(panel); }
         if let Some(menu) = self.menu {
-            let anchor = self.menu_anchors.get()[usize::from(menu != Menu::Pane)];
+            let anchor = self.menu_anchors.get()[menu as usize];
             let mut items = div()
                 .id("popup-menu")
                 .occlude()
@@ -3269,7 +3279,7 @@ impl Render for TerminalUi {
                         },
                     ));
                 }
-            } else {
+            } else if menu == Menu::Sharing {
                 items = items.child(self.menu_button(
                     "connect-tenimon",
                     tr("Connect to Tenimon…"),
@@ -3278,32 +3288,47 @@ impl Render for TerminalUi {
                         this.open_share_dialog(false, window, cx);
                     },
                 ));
-                {
-                    if self.share_host.is_some() {
-                        items = items.child(self.menu_button("show-tenimon-code", tr("Sharing QR Code…"), cx,
-                            |this, _, _| { if let Some(host) = &mut this.share_host { host.pairing_visible = true; } this.menu = None; }));
-                    }
-                    items = items.child(self.menu_button("show-paired-devices", tr("Paired Devices…"), cx,
-                        |this, _, _| { this.paired_devices_open = true; this.menu = None; }));
-                    items = if let Some(host) = &self.share_host {
-                        items.child(self.menu_button(
-                            "stop-tenimon-sharing",
-                            format!("{} ({})", tr("Stop Tenimon Sharing"), host.address),
-                            cx,
-                            |this, _, _| {
-                                this.share_host = None;
-                                this.menu = None;
-                            },
-                        ))
-                    } else {
-                        items.child(self.menu_button(
-                            "start-tenimon-sharing",
-                            tr("Start Tenimon Sharing…"),
-                            cx,
-                            |this, window, cx| this.open_share_dialog(true, window, cx),
-                        ))
-                    };
+                if self.share_host.is_some() {
+                    items = items.child(self.menu_button(
+                        "show-tenimon-code",
+                        tr("Sharing QR Code…"),
+                        cx,
+                        |this, _, _| {
+                            if let Some(host) = &mut this.share_host {
+                                host.pairing_visible = true;
+                            }
+                            this.menu = None;
+                        },
+                    ));
                 }
+                items = if let Some(host) = &self.share_host {
+                    items.child(self.menu_button(
+                        "stop-tenimon-sharing",
+                        format!("{} ({})", tr("Stop Tenimon Sharing"), host.address),
+                        cx,
+                        |this, _, _| {
+                            this.share_host = None;
+                            this.menu = None;
+                        },
+                    ))
+                } else {
+                    items.child(self.menu_button(
+                        "start-tenimon-sharing",
+                        tr("Start Tenimon Sharing…"),
+                        cx,
+                        |this, window, cx| this.open_share_dialog(true, window, cx),
+                    ))
+                };
+                items = items.child(self.menu_button(
+                    "show-paired-devices",
+                    tr("Paired Devices…"),
+                    cx,
+                    |this, _, _| {
+                        this.paired_devices_open = true;
+                        this.menu = None;
+                    },
+                ));
+            } else {
                 items = items.child(self.menu_button(
                     "open-log-file",
                     tr("Open Log File"),

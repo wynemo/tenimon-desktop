@@ -135,6 +135,7 @@ pub fn tr(text: &'static str) -> &'static str {
         "Sharing" => "共享",
         "Connect to Tenimon…" => "连接到 Tenimon…",
         "Start Tenimon Sharing…" => "启动 Tenimon 共享…",
+        "Shared Devices & QR Code…" => "共享设备与二维码…",
         "Sharing QR Code…" => "共享二维码…",
         "Stop Tenimon Sharing" => "停止 Tenimon 共享",
         "Paired Devices…" => "已配对设备…",
