@@ -47,6 +47,7 @@ pub(super) struct View {
     canvas_patches: bool,
     canvas_deltas: bool,
     canvas_replay: bool,
+    canvas_jpeg: bool,
     cells: (usize, usize),
     origin: (usize, usize),
     cell: (f64, f64),
@@ -54,7 +55,7 @@ pub(super) struct View {
 }
 
 impl View {
-    fn new(size: PtySize, canvas: bool, canvas_patches: bool, canvas_deltas: bool, canvas_replay: bool, source: (usize, usize)) -> Self {
+    fn new(size: PtySize, canvas: bool, canvas_patches: bool, canvas_deltas: bool, canvas_replay: bool, canvas_jpeg: bool, source: (usize, usize)) -> Self {
         let pitch = |pixels: u16, cells: u16, fallback: f64| {
             if pixels == 0 {
                 fallback
@@ -77,6 +78,7 @@ impl View {
             canvas_patches: canvas && canvas_patches,
             canvas_deltas: canvas && canvas_patches && canvas_deltas,
             canvas_replay: canvas && canvas_patches && canvas_replay,
+            canvas_jpeg,
             cells,
             origin,
             cell,
@@ -115,6 +117,7 @@ struct Renderer {
     previous: Option<Frame>,
     previous_view: Option<View>,
     previous_grid: (usize, usize),
+    previous_quality: Option<usize>,
     cached_placements: Vec<Option<[usize; 4]>>,
 }
 
@@ -126,6 +129,7 @@ impl Renderer {
             previous: None,
             previous_view: None,
             previous_grid: (0, 0),
+            previous_quality: None,
             cached_placements: Vec::new(),
         }
     }
@@ -144,15 +148,18 @@ impl Renderer {
             (1, 1)
         };
         let (nx, ny) = grid;
-        let reset = grid != self.previous_grid
+        let reset = self.previous_quality != Some(quality)
+            || grid != self.previous_grid
             || self
                 .previous_view
-                .is_none_or(|old| old.source != view.source || old.canvas != view.canvas || old.canvas_patches != view.canvas_patches);
+                .is_none_or(|old| old.source != view.source || old.canvas != view.canvas || old.canvas_patches != view.canvas_patches || old.canvas_jpeg != view.canvas_jpeg);
         let moved = self.previous_view != Some(view);
         let mut out = Vec::new();
         self.replay.configure(&mut out, view.canvas_replay)?;
         out.extend_from_slice(b"\x1b[?2026h");
         if reset {
+            tracing::info!(jpeg=view.canvas_jpeg, quality, jpeg_tiles=self.replay.jpeg_tiles,
+                jpeg_bytes=self.replay.jpeg_bytes, "Rebuild screen image baseline");
             delete(&mut out, self.previous_grid.0 * self.previous_grid.1)?;
             self.previous = None;
             self.cached_placements.clear();
@@ -177,19 +184,20 @@ impl Renderer {
                 self.cached_placements[index] = tile.canvas;
                 batch.push(tile);
                 if batch.len() == 4 {
-                    self.flush(&mut batch, quality, &mut out, output)?;
+                    self.flush(&mut batch, quality, view.canvas_jpeg, &mut out, output)?;
                 }
             } else if moved {
                 tile.canvas = self.cached_placements[index];
                 place(&mut out, &tile)?;
             }
         }
-        self.flush(&mut batch, quality, &mut out, output)?;
+        self.flush(&mut batch, quality, view.canvas_jpeg, &mut out, output)?;
         out.extend_from_slice(b"\x1b[?2026l");
-        self.flush(&mut batch, quality, &mut out, output)?;
+        self.flush(&mut batch, quality, view.canvas_jpeg, &mut out, output)?;
         self.previous = Some(frame);
         self.previous_view = Some(view);
         self.previous_grid = grid;
+        self.previous_quality = Some(quality);
         Ok(())
     }
 
@@ -197,11 +205,12 @@ impl Renderer {
         &mut self,
         batch: &mut Vec<Tile>,
         quality: usize,
+        jpeg: bool,
         out: &mut Vec<u8>,
         output: &mpsc::Sender<Vec<u8>>,
     ) -> Result<()> {
         if !batch.is_empty() {
-            for image in self.encoders.batch(batch, quality)? {
+            for image in self.encoders.batch(batch, quality, jpeg)? {
                 self.replay.send(out, image, quality)?;
             }
             batch.clear();
@@ -229,9 +238,12 @@ pub(super) fn stream(
     let mut canvas_patches = false;
     let mut canvas_deltas = false;
     let mut canvas_replay = false;
+    let mut canvas_jpeg = false;
+    let mut ack_blocked_since = None;
+    let mut jpeg_adaptation = JpegAdaptation::default();
     let mut shown = None;
     let fixed = match options.share_quality.as_deref() {
-        Some("auto") => None,
+        None | Some("auto") => None,
         Some("565") => Some(1),
         Some("555") => Some(2),
         Some("444") => Some(3),
@@ -247,7 +259,6 @@ pub(super) fn stream(
     let mut acknowledged_frame = 0usize;
     let mut acknowledgment_baseline = 0usize;
     let mut acknowledge_pictures = false;
-    let period = Duration::from_secs_f64(1.0 / f64::from(fps));
     let started = Instant::now();
     let mut last_change = started;
     let mut next_frame = started;
@@ -313,6 +324,7 @@ pub(super) fn stream(
                 Event::CanvasPatches(value) => canvas_patches = value,
                 Event::CanvasDeltas(value) => canvas_deltas = value,
                 Event::CanvasReplay(value) => canvas_replay = value,
+                Event::CanvasJpeg(value) => canvas_jpeg = value,
                 Event::FrameAcknowledged(sequence) => acknowledged_frame = acknowledged_frame.max(sequence),
                 Event::StreamQuality([width, rate, quantization, acknowledgments]) => {
                     acknowledge_pictures = acknowledgments != 0;
@@ -320,8 +332,8 @@ pub(super) fn stream(
                     stream_width = if width == 0 { options.share_width } else if options.share_width == 0 { width as u32 } else { (width as u32).min(options.share_width) };
                     fps_limit = if rate == 0 { options.share_fps } else { (rate as u32).min(options.share_fps) };
                     fps = fps_limit;
-                    minimum_quality = quantization;
-                    quality = if quantization == 0 { fixed.unwrap_or(0) } else { quantization };
+                    minimum_quality = if options.share_quality.as_deref() == Some("lossless") { 0 } else { quantization };
+                    quality = if minimum_quality == 0 { fixed.unwrap_or(0) } else { minimum_quality };
                     renderer.previous = None;
                 }
                 #[cfg(windows)]
@@ -348,9 +360,11 @@ pub(super) fn stream(
             && (canvas.is_some() || started.elapsed() >= Duration::from_millis(300))
         {
             if acknowledge_pictures && frame_sequence.saturating_sub(acknowledged_frame.max(acknowledgment_baseline)) >= 2 {
+                ack_blocked_since.get_or_insert_with(Instant::now);
                 std::thread::sleep(Duration::from_millis(4));
                 continue;
             }
+            let ack_delay = ack_blocked_since.take().map_or(Duration::ZERO, |since| since.elapsed());
             let size = *sizes.borrow_and_update();
             let tick = Instant::now();
             if !options.share_read_only && desktop.viewport(size) {
@@ -397,7 +411,7 @@ pub(super) fn stream(
                 }
                 Err(error) => return Err(error),
             };
-            let view = View::new(size, canvas.unwrap_or(false), canvas_patches, canvas_deltas, canvas_replay, (frame.w, frame.h));
+            let view = View::new(size, canvas.unwrap_or(false), canvas_patches, canvas_deltas, canvas_replay, jpeg_enabled(canvas_jpeg, jpeg_adaptation.enabled, options.share_quality.as_deref(), quality), (frame.w, frame.h));
             renderer.frame(frame, view, quality, output)?;
             frame_sequence = frame_sequence.wrapping_add(1);
             if acknowledge_pictures {
@@ -405,9 +419,13 @@ pub(super) fn stream(
                     .map_err(|_| io::Error::from(io::ErrorKind::BrokenPipe))?;
             }
             shown = Some(view);
-            let elapsed = tick.elapsed();
+            let elapsed = tick.elapsed() + ack_delay;
+            let period = Duration::from_secs_f64(1.0 / f64::from(fps_limit));
+            jpeg_adaptation.observe(elapsed, period);
+            let adaptive_quality = options.share_quality.as_deref() != Some("lossless")
+                && (fixed.is_none() || stream_width != options.share_width);
             if elapsed > period * 2 && last_change.elapsed() >= Duration::from_secs(2) {
-                if (fixed.is_none() || stream_width != options.share_width) && quality < 3 {
+                if adaptive_quality && quality < 3 {
                     quality += 1;
                     renderer.previous = None;
                 } else if fps > 3 {
@@ -421,7 +439,7 @@ pub(super) fn stream(
                     divisor -= 1;
                 } else if fps < fps_limit {
                     fps += 1;
-                } else if (fixed.is_none() || stream_width != options.share_width) && quality > minimum_quality {
+                } else if adaptive_quality && quality > minimum_quality {
                     quality -= 1;
                     renderer.previous = None;
                 }

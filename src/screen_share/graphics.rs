@@ -8,6 +8,7 @@ use super::replay::{ReplayStore, BYTE_LIMIT, SLOTS};
 use std::{
     io::Write,
     sync::{Arc, Mutex},
+    time::{Duration, Instant},
 };
 
 pub(super) struct Frame {
@@ -155,12 +156,16 @@ pub(super) struct Encoded {
     tile: Tile,
     data: String,
     compressed: bool,
+    jpeg: bool,
     delta: bool,
     pub delta_saved_bytes: usize,
     cache_token: Option<u16>,
 }
-fn encode(mut tile: Tile, quality: usize) -> Result<Encoded> {
-    quantize::apply(&mut tile.rgb, tile.w, tile.h, quality);
+fn encode(mut tile: Tile, quality: usize, allow_jpeg: bool) -> Result<Encoded> {
+    let try_jpeg = allow_jpeg && quality > 0 && jpeg_suitable(&tile.rgb);
+    if !try_jpeg {
+        quantize::apply(&mut tile.rgb, tile.w, tile.h, quality);
+    }
     // Keep tiny typing/cursor patches cheap; larger patches benefit from a
     // stronger lossless compressor on bandwidth-limited screen links.
     let compression = if tile.rgb.len() >= 12 * 1024 { Compression::new(3) } else { Compression::fast() };
@@ -185,15 +190,87 @@ fn encode(mut tile: Tile, quality: usize) -> Result<Encoded> {
         }
     }
     tile.delta_rgb.clear();
-    let data = STANDARD.encode(if compressed { &zipped } else { &tile.rgb });
+    let mut jpeg = false;
+    if try_jpeg {
+        let mut encoded = Vec::new();
+        let jpeg_quality = match quality { 1 => 80, 2 => 60, _ => 40 };
+        let result = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut encoded, jpeg_quality)
+            .encode(&tile.rgb, tile.w as u32, tile.h as u32, image::ExtendedColorType::Rgb8);
+        // Keep RGB for small/flat updates, or if JPEG encoding fails.
+        if result.is_ok() && encoded.len() + 16 < zipped.len().min(tile.rgb.len()) {
+            zipped = encoded;
+            compressed = false;
+            jpeg = true;
+        }
+    }
+    let data = STANDARD.encode(if compressed || jpeg { &zipped } else { &tile.rgb });
     Ok(Encoded {
         tile,
         data,
         compressed,
+        jpeg,
         delta,
         delta_saved_bytes,
         cache_token: None,
     })
+}
+
+// Conservative content check: keep text and flat UI patches crisp. It is a
+// heuristic; only the encoded size comparison decides whether JPEG saves bytes.
+fn jpeg_suitable(rgb: &[u8]) -> bool {
+    if rgb.len() < 3 * 1024 { return false; }
+    let (mut flat, mut edges, mut samples) = (0usize, 0usize, 0usize);
+    for pair in rgb.windows(6).step_by(12) {
+        let contrast = (0..3).map(|c| pair[c].abs_diff(pair[c + 3])).max().unwrap_or(0);
+        flat += usize::from(contrast <= 2);
+        edges += usize::from(contrast >= 32);
+        samples += 1;
+    }
+    flat * 5 < samples * 3 && edges * 5 < samples
+}
+
+// Fixed RGB quality choices remain RGB; automatic quality can negotiate JPEG.
+pub(super) fn jpeg_enabled(supported: bool, under_pressure: bool, preference: Option<&str>, quality: usize) -> bool {
+    supported && under_pressure && quality > 0 && matches!(preference, None | Some("auto"))
+}
+
+// Observe end-to-end pressure (bounded output writes plus ACK backpressure),
+// not idle time between captures. Hysteresis avoids reacting to a single spike.
+#[derive(Default)]
+pub(super) struct JpegAdaptation {
+    pub enabled: bool,
+    slow_since: Option<Instant>,
+    healthy_since: Option<Instant>,
+    last_observed: Option<Instant>,
+}
+impl JpegAdaptation {
+    pub fn observe(&mut self, elapsed: Duration, budget: Duration) {
+        let now = Instant::now();
+        // A quiet desktop or focus pause is not evidence of sustained pressure.
+        if self.last_observed.is_some_and(|last| now.duration_since(last) > elapsed + budget * 2) {
+            self.slow_since = None;
+            self.healthy_since = None;
+        }
+        self.last_observed = Some(now);
+        if elapsed > budget * 2 {
+            self.healthy_since = None;
+            let since = *self.slow_since.get_or_insert(now);
+            if now.duration_since(since) >= Duration::from_secs(2) && !self.enabled {
+                self.enabled = true;
+                tracing::info!("Screen output pressure persisted");
+            }
+        } else if elapsed < budget {
+            self.slow_since = None;
+            let since = *self.healthy_since.get_or_insert(now);
+            if now.duration_since(since) >= Duration::from_secs(15) && self.enabled {
+                self.enabled = false;
+                tracing::info!("Screen output pressure subsided");
+            }
+        } else {
+            self.slow_since = None;
+            self.healthy_since = None;
+        }
+    }
 }
 
 struct Snapshot {
@@ -209,6 +286,8 @@ pub(super) struct ReplaySender {
     next_token: u16,
     pub hits: usize,
     pub saved_base64_bytes: usize,
+    pub jpeg_tiles: usize,
+    pub jpeg_bytes: usize,
 }
 
 pub(super) struct SentImage {
@@ -219,7 +298,7 @@ pub(super) struct SentImage {
 
 impl ReplaySender {
     pub fn new() -> Self {
-        Self { store: ReplayStore::new(), enabled: false, next_token: 1, hits: 0, saved_base64_bytes: 0 }
+        Self { store: ReplayStore::new(), enabled: false, next_token: 1, hits: 0, saved_base64_bytes: 0, jpeg_tiles: 0, jpeg_bytes: 0 }
     }
 
     pub fn configure(&mut self, out: &mut impl Write, enabled: bool) -> Result<()> {
@@ -235,7 +314,7 @@ impl ReplaySender {
     }
 
     pub fn send(&mut self, out: &mut impl Write, mut image: Encoded, quality: usize) -> Result<SentImage> {
-        if self.enabled && quality == 0 && image.tile.canvas.is_some()
+        if self.enabled && quality == 0 && !image.jpeg && image.tile.canvas.is_some()
             && image.tile.w * image.tile.h * 4 <= BYTE_LIMIT
         {
             let hash: [u8; 32] = Sha256::digest(&image.tile.rgb).into();
@@ -257,17 +336,23 @@ impl ReplaySender {
             image.cache_token = Some(token);
         }
         let delta_saved_bytes = image.delta_saved_bytes;
-        Ok(SentImage { bytes: send(out, image)?, delta_saved_bytes, reused_pixels: 0 })
+        let jpeg = image.jpeg;
+        let bytes = send(out, image)?;
+        if jpeg {
+            self.jpeg_tiles += 1;
+            self.jpeg_bytes += bytes;
+        }
+        Ok(SentImage { bytes, delta_saved_bytes, reused_pixels: 0 })
     }
 }
 pub(super) struct EncoderPool {
-    jobs: Option<std::sync::mpsc::SyncSender<(Tile, usize)>>,
+    jobs: Option<std::sync::mpsc::SyncSender<(Tile, usize, bool)>>,
     results: std::sync::mpsc::Receiver<Result<Encoded>>,
     workers: Vec<std::thread::JoinHandle<()>>,
 }
 impl EncoderPool {
     pub fn new() -> Self {
-        let (jobs, work) = std::sync::mpsc::sync_channel::<(Tile, usize)>(4);
+        let (jobs, work) = std::sync::mpsc::sync_channel::<(Tile, usize, bool)>(4);
         let work = Arc::new(Mutex::new(work));
         let (done, results) = std::sync::mpsc::sync_channel(4);
         let workers = (0..4)
@@ -277,8 +362,8 @@ impl EncoderPool {
                 std::thread::spawn(move || {
                     loop {
                         let job = work.lock().unwrap().recv();
-                        let Ok((tile, quality)) = job else { break };
-                        if done.send(encode(tile, quality)).is_err() {
+                        let Ok((tile, quality, jpeg)) = job else { break };
+                        if done.send(encode(tile, quality, jpeg)).is_err() {
                             break;
                         }
                     }
@@ -291,7 +376,7 @@ impl EncoderPool {
             workers,
         }
     }
-    pub fn batch(&self, tiles: &mut [Tile], quality: usize) -> Result<Vec<Encoded>> {
+    pub fn batch(&self, tiles: &mut [Tile], quality: usize, jpeg: bool) -> Result<Vec<Encoded>> {
         for t in tiles.iter_mut() {
             let tile = Tile {
                 id: t.id,
@@ -308,7 +393,7 @@ impl EncoderPool {
             self.jobs
                 .as_ref()
                 .unwrap()
-                .send((tile, quality))
+                .send((tile, quality, jpeg))
                 .map_err(|_| anyhow::anyhow!("Encoder stopped"))?;
         }
         let mut encoded = (0..tiles.len())
@@ -389,7 +474,8 @@ pub(super) fn send(out: &mut impl Write, image: Encoded) -> Result<usize> {
         if index == 0 {
             write!(
                 sequence,
-                "\x1b_Ga=t,f=24,s={},v={},i={},q=2,m={}{}{}{};",
+                "\x1b_Ga=t,f={},s={},v={},i={},q=2,m={}{}{}{};",
+                if image.jpeg { 101 } else { 24 },
                 t.w,
                 t.h,
                 t.id,

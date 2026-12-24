@@ -315,7 +315,7 @@ impl ViewingInput {
         let Ok(sequence) = std::str::from_utf8(bytes) else {
             return false;
         };
-        for capability in ["9002", "9007", "9010", "9011"] {
+        for capability in ["9002", "9007", "9010", "9011", "9012"] {
             if [0, 1, 2]
                 .iter()
                 .any(|state| sequence == format!("\x1b[?{capability};{state}$y"))

@@ -33,7 +33,7 @@ pub struct Options {
     pub share_width: u32,
     #[arg(long, requires = "share_screen", default_value = "15", value_parser = clap::value_parser!(u32).range(1..=60))]
     pub share_fps: u32,
-    /// Fix color quality instead of adapting to output pressure.
+    /// Color quality: auto (default) adapts RGB/JPEG to output pressure.
     #[arg(long, requires = "share_screen", value_parser = ["lossless", "auto", "565", "555", "444"])]
     pub share_quality: Option<String>,
     /// Allow automatic resolution reduction under sustained output pressure.
@@ -371,6 +371,7 @@ mod macos {
         canvas_patches: bool,
         canvas_deltas: bool,
         canvas_replay: bool,
+        canvas_jpeg: bool,
         stream_quality: Option<[usize; 4]>,
         acknowledged_frame: usize,
         source: (usize, usize),
@@ -472,6 +473,9 @@ mod macos {
                                 }
                                 Event::CanvasReplay(supported) => {
                                     v.lock().unwrap().canvas_replay = supported;
+                                }
+                                Event::CanvasJpeg(supported) => {
+                                    v.lock().unwrap().canvas_jpeg = supported;
                                 }
                                 Event::Canvas(supported) => {
                                     v.lock().unwrap().canvas = Some(supported)
@@ -631,7 +635,10 @@ mod macos {
         let mut old_grid = (0, 0);
         let mut old_canvas = false;
         let mut old_canvas_patches = false;
-        let fixed = match o.share_quality.as_deref().unwrap_or("lossless") {
+        let mut old_encoding = None;
+        let mut ack_blocked_since = None;
+        let mut jpeg_adaptation = JpegAdaptation::default();
+        let fixed = match o.share_quality.as_deref().unwrap_or("auto") {
             "auto" => None,
             "565" => Some(1),
             "555" => Some(2),
@@ -675,13 +682,16 @@ mod macos {
                     applied_quality = input.stream_quality;
                     acknowledgment_baseline = frame_sequence;
                     fps = fps_limit;
-                    quality = if requested_quality == 0 { fixed.unwrap_or(0) } else { requested_quality };
+                    quality = if o.share_quality.as_deref() == Some("lossless") { 0 }
+                        else if requested_quality == 0 { fixed.unwrap_or(0) } else { requested_quality };
                     previous = None;
                 }
                 // ACK flow control already bounds frames in flight. Slow writes must not
                 // ratchet the capture rate down for minutes after the link recovers.
                 fps = if acknowledgments != 0 { fps_limit } else { fps.min(fps_limit) };
-                let minimum_quality = requested_quality;
+                let minimum_quality = if o.share_quality.as_deref() == Some("lossless") { 0 } else { requested_quality };
+                let adaptive_quality = o.share_quality.as_deref() != Some("lossless")
+                    && (fixed.is_none() || requested_width > 0);
                 let measured_cell = input.cell;
                 let measured_area = input.area;
                 let locked = latest.lock().unwrap().2;
@@ -745,8 +755,11 @@ mod macos {
                     continue;
                 }
                 if acknowledgments != 0 && frame_sequence.saturating_sub(input.acknowledged_frame.max(acknowledgment_baseline)) >= 2 {
+                    ack_blocked_since.get_or_insert_with(Instant::now);
                     continue; // Keep native capture's latest slot fresh; do not queue more old pictures.
                 }
+                let ack_delay = ack_blocked_since.take().map_or(Duration::ZERO, |since| since.elapsed());
+                let jpeg = jpeg_enabled(input.canvas_jpeg, jpeg_adaptation.enabled, o.share_quality.as_deref(), quality);
                 let (frame, error) = {
                     let mut slot = latest.lock().unwrap();
                     (slot.0.take(), slot.1.take())
@@ -816,7 +829,8 @@ mod macos {
                         origin.1
                     );
                 }
-                let reset = canvas != old_canvas
+                let reset = old_encoding != Some((quality, jpeg))
+                    || canvas != old_canvas
                     || canvas_patches != old_canvas_patches
                     || grid != old_grid
                     || previous
@@ -833,6 +847,7 @@ mod macos {
                 let started = Instant::now();
                 out.write_all(b"\x1b[?2026h")?;
                 if reset {
+                    tracing::info!(jpeg, quality, "Rebuild screen image baseline");
                     delete(&mut out, count)?;
                     previous = None;
                     cached_placements.clear();
@@ -843,6 +858,7 @@ mod macos {
                 old_grid = grid;
                 old_canvas = canvas;
                 old_canvas_patches = canvas_patches;
+                old_encoding = Some((quality, jpeg));
                 let (nx, ny) = grid;
                 let dirty_tiles = dirty_tiles(frame, previous.as_deref(), grid);
                 let mut tiles = Vec::new();
@@ -888,7 +904,7 @@ mod macos {
                 count = id;
                 // At most four workers and four compressed tiles resident at once.
                 for batch in tiles.chunks_mut(4) {
-                    let encoded = encoders.batch(batch, quality)?;
+                    let encoded = encoders.batch(batch, quality, jpeg)?;
                     for image in encoded {
                         let sent = replay.send(&mut out, image, quality)?;
                         total_delta_tiles += usize::from(sent.delta_saved_bytes > 0);
@@ -915,10 +931,11 @@ mod macos {
                     view.origin = origin;
                     view.ready = true;
                 }
-                let elapsed = started.elapsed();
-                let budget = Duration::from_secs_f64(1.0 / f64::from(o.share_fps));
+                let elapsed = started.elapsed() + ack_delay;
+                let budget = Duration::from_secs_f64(1.0 / f64::from(fps_limit));
+                if !tiles.is_empty() { jpeg_adaptation.observe(elapsed, budget); }
                 if !tiles.is_empty() && elapsed > budget * 2 && last_adjust.elapsed() > Duration::from_secs(2) {
-                    if (fixed.is_none() || requested_width > 0) && quality < 3 {
+                    if adaptive_quality && quality < 3 {
                         quality += 1;
                         previous = None;
                     } else if acknowledgments == 0 && fps > 3 {
@@ -932,7 +949,7 @@ mod macos {
                         scale_div -= 1;
                     } else if fps < fps_limit {
                         fps = (fps + 1).min(fps_limit);
-                    } else if (fixed.is_none() || requested_width > 0) && quality > minimum_quality {
+                    } else if adaptive_quality && quality > minimum_quality {
                         quality -= 1;
                         previous = None;
                     }
@@ -946,7 +963,7 @@ mod macos {
                     let uploaded_pixels = total_uploaded_pixels.saturating_sub(stats_uploaded_pixels);
                     let changed_pixels = total_changed_pixels.saturating_sub(stats_changed_pixels);
                     tracing::info!(width=frame.w, height=frame.h, canvas, canvas_patches,
-                        canvas_deltas=input.canvas_deltas, total_delta_tiles, total_delta_saved_bytes,
+                        jpeg, quality, jpeg_tiles=replay.jpeg_tiles, jpeg_bytes=replay.jpeg_bytes, canvas_deltas=input.canvas_deltas, total_delta_tiles, total_delta_saved_bytes,
                         canvas_replay=input.canvas_replay, replay_hits=replay.hits, replay_saved_base64_bytes=replay.saved_base64_bytes,
                         candidate_pixels, uploaded_pixels, changed_pixels,
                         crop_saved_percent=if candidate_pixels == 0 { 0.0 } else { 100.0 * (1.0 - uploaded_pixels as f64 / candidate_pixels as f64) },

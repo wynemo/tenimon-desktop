@@ -448,6 +448,10 @@ impl Graphics {
                         "\x1b[?9011;{}$y",
                         if self.enabled { 1 } else { 0 }
                     ));
+                    term.graphics_reply(format!(
+                        "\x1b[?9012;{}$y",
+                        if self.enabled { 1 } else { 0 }
+                    ));
                 }
                 Action::CellCountQuery => {
                     term.graphics_reply(format!(
@@ -581,7 +585,7 @@ impl Graphics {
             return;
         }
         let format = get(&c, b'f', 32);
-        if !matches!(format, 24 | 32 | 100)
+        if !matches!(format, 24 | 32 | 100 | 101)
             || get(&c, b'U', 0) != 0
             || c.contains_key(&b'P')
             || c.contains_key(&b'I')
@@ -1120,7 +1124,7 @@ fn decode(mut data: Vec<u8>, c: &Controls) -> Decoded {
         if *compression != b'z' as i64 {
             return Err("ENOTSUP:compression");
         }
-        let limit = if get(c, b'f', 32) == 100 {
+        let limit = if matches!(get(c, b'f', 32), 100 | 101) {
             MAX_BYTES as u64
         } else {
             let (w, h) = (get(c, b's', 0) as u64, get(c, b'v', 0) as u64);
@@ -1139,9 +1143,14 @@ fn decode(mut data: Vec<u8>, c: &Controls) -> Decoded {
         }
         data = decoded;
     }
-    if get(c, b'f', 32) == 100 {
-        let mut reader =
-            image::ImageReader::with_format(std::io::Cursor::new(data), image::ImageFormat::Png);
+    if matches!(get(c, b'f', 32), 100 | 101) {
+        // f=101 is a Tenimon extension, advertised through CSI ?9012.
+        let format = if get(c, b'f', 32) == 101 {
+            image::ImageFormat::Jpeg
+        } else {
+            image::ImageFormat::Png
+        };
+        let mut reader = image::ImageReader::with_format(std::io::Cursor::new(data), format);
         let mut limits = image::Limits::default();
         limits.max_image_width = Some(8192);
         limits.max_image_height = Some(8192);
@@ -1149,9 +1158,13 @@ fn decode(mut data: Vec<u8>, c: &Controls) -> Decoded {
         reader.limits(limits);
         let image = reader
             .decode()
-            .map_err(|_| "EINVAL:PNG data or size limit")?;
+            .map_err(|_| "EINVAL:encoded image data or size limit")?;
         if image.width() as u64 * image.height() as u64 * 4 > MAX_BYTES as u64 {
             return Err("E2BIG:image dimensions");
+        }
+        if get(c, b'f', 32) == 101 && (get(c, b's', 0) != i64::from(image.width())
+            || get(c, b'v', 0) != i64::from(image.height())) {
+            return Err("EINVAL:JPEG dimensions");
         }
         return Ok(image.to_rgba8());
     }
