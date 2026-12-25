@@ -664,7 +664,7 @@ mod macos {
         let mut old_grid = (0, 0);
         let mut old_canvas = false;
         let mut old_canvas_patches = false;
-        let mut old_encoding = None;
+        let mut exact_tiles = Vec::new();
         let mut ack_blocked_since = None;
         let mut jpeg_adaptation = JpegAdaptation::default();
         let fixed = match o.share_quality.as_deref().unwrap_or("auto") {
@@ -713,7 +713,6 @@ mod macos {
                     fps = fps_limit;
                     quality = if o.share_quality.as_deref() == Some("lossless") { 0 }
                         else if requested_quality == 0 { fixed.unwrap_or(0) } else { requested_quality };
-                    previous = None;
                 }
                 // ACK flow control already bounds frames in flight. Slow writes must not
                 // ratchet the capture rate down for minutes after the link recovers.
@@ -861,8 +860,7 @@ mod macos {
                         origin.1
                     );
                 }
-                let reset = old_encoding != Some((image_quality, jpeg))
-                    || canvas != old_canvas
+                let reset = canvas != old_canvas
                     || canvas_patches != old_canvas_patches
                     || grid != old_grid
                     || previous
@@ -882,6 +880,7 @@ mod macos {
                     tracing::info!(jpeg, quality=image_quality, codec=?input.image_codec, "Rebuild screen image baseline");
                     delete(&mut out, count)?;
                     previous = None;
+                    exact_tiles = vec![false; grid.0 * grid.1];
                     cached_placements.clear();
                     cached_placements.resize(grid.0 * grid.1, None);
                 }
@@ -890,7 +889,7 @@ mod macos {
                 old_grid = grid;
                 old_canvas = canvas;
                 old_canvas_patches = canvas_patches;
-                old_encoding = Some((image_quality, jpeg));
+
                 let (nx, ny) = grid;
                 let dirty_tiles = dirty_tiles(frame, previous.as_deref(), grid);
                 let mut tiles = Vec::new();
@@ -925,7 +924,7 @@ mod macos {
                         }
                         let mut tile =
                             tile_layout(id, ix, iy, grid, geo, origin, (frame.w, frame.h), canvas);
-                        let damage = tile.capture(frame, previous.as_deref().filter(|_| canvas_patches), input.canvas_deltas && image_quality == 0);
+                        let damage = tile.capture(frame, previous.as_deref().filter(|_| canvas_patches), input.canvas_deltas, image_quality, &mut exact_tiles[id - 1]);
                         total_candidate_pixels += damage.candidate_pixels;
                         total_uploaded_pixels += damage.uploaded_pixels;
                         total_changed_pixels += damage.changed_pixels;
@@ -969,7 +968,6 @@ mod macos {
                 if !tiles.is_empty() && elapsed > budget * 2 && last_adjust.elapsed() > Duration::from_secs(2) {
                     if adaptive_quality && quality < 3 {
                         quality += 1;
-                        previous = None;
                     } else if acknowledgments == 0 && fps > 3 {
                         fps = (fps * 3 / 4).max(1);
                     } else if o.share_adaptive_resolution && scale_div < 4 {
@@ -983,7 +981,6 @@ mod macos {
                         fps = (fps + 1).min(fps_limit);
                     } else if adaptive_quality && quality > minimum_quality {
                         quality -= 1;
-                        previous = None;
                     }
                     last_adjust = Instant::now();
                 }

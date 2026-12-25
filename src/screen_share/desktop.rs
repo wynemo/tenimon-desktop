@@ -117,7 +117,7 @@ struct Renderer {
     previous: Option<Frame>,
     previous_view: Option<View>,
     previous_grid: (usize, usize),
-    previous_quality: Option<usize>,
+    exact_tiles: Vec<bool>,
     cached_placements: Vec<Option<[usize; 4]>>,
 }
 
@@ -129,7 +129,7 @@ impl Renderer {
             previous: None,
             previous_view: None,
             previous_grid: (0, 0),
-            previous_quality: None,
+            exact_tiles: Vec::new(),
             cached_placements: Vec::new(),
         }
     }
@@ -148,12 +148,11 @@ impl Renderer {
             (1, 1)
         };
         let (nx, ny) = grid;
-        let reset = self.previous_quality != Some(quality)
-            || grid != self.previous_grid
+        let reset = grid != self.previous_grid
             || self
                 .previous_view
-                .is_none_or(|old| old.source != view.source || old.canvas != view.canvas || old.canvas_patches != view.canvas_patches || old.canvas_jpeg != view.canvas_jpeg);
-        let moved = self.previous_view != Some(view);
+                .is_none_or(|old| old.source != view.source || old.canvas != view.canvas || old.canvas_patches != view.canvas_patches);
+        let moved = self.previous_view.is_none_or(|old| old.cells != view.cells || old.origin != view.origin);
         let mut out = Vec::new();
         self.replay.configure(&mut out, view.canvas_replay)?;
         out.extend_from_slice(b"\x1b[?2026h");
@@ -162,6 +161,7 @@ impl Renderer {
                 jpeg_bytes=self.replay.jpeg_bytes, "Rebuild screen image baseline");
             delete(&mut out, self.previous_grid.0 * self.previous_grid.1)?;
             self.previous = None;
+            self.exact_tiles = vec![false; nx * ny];
             self.cached_placements.clear();
             self.cached_placements.resize(nx * ny, None);
         }
@@ -180,7 +180,7 @@ impl Renderer {
                 view.canvas,
             );
             if needs_encoding {
-                tile.capture(&frame, self.previous.as_ref().filter(|_| view.canvas_patches), view.canvas_deltas && quality == 0);
+                tile.capture(&frame, self.previous.as_ref().filter(|_| view.canvas_patches), view.canvas_deltas, quality, &mut self.exact_tiles[index]);
                 self.cached_placements[index] = tile.canvas;
                 batch.push(tile);
                 if batch.len() == 4 {
@@ -197,7 +197,6 @@ impl Renderer {
         self.previous = Some(frame);
         self.previous_view = Some(view);
         self.previous_grid = grid;
-        self.previous_quality = Some(quality);
         Ok(())
     }
 
@@ -336,7 +335,6 @@ pub(super) fn stream(
                     fps = fps_limit;
                     minimum_quality = if options.share_quality.as_deref() == Some("lossless") { 0 } else { quantization };
                     quality = if minimum_quality == 0 { fixed.unwrap_or(0) } else { minimum_quality };
-                    renderer.previous = None;
                 }
                 #[cfg(windows)]
                 Event::DisplayScale(scale) if !options.share_read_only => {
@@ -432,7 +430,6 @@ pub(super) fn stream(
             if elapsed > period * 2 && last_change.elapsed() >= Duration::from_secs(2) {
                 if adaptive_quality && quality < 3 {
                     quality += 1;
-                    renderer.previous = None;
                 } else if fps > 3 {
                     fps = (fps * 3 / 4).max(1);
                 } else if options.share_adaptive_resolution && divisor < 4 {
@@ -446,7 +443,6 @@ pub(super) fn stream(
                     fps += 1;
                 } else if adaptive_quality && quality > minimum_quality {
                     quality -= 1;
-                    renderer.previous = None;
                 }
                 last_change = Instant::now();
             }

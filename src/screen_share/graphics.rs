@@ -109,7 +109,19 @@ pub(super) struct CaptureDamage {
     pub changed_pixels: usize,
 }
 impl Tile {
-    pub fn capture(&mut self, frame: &Frame, previous: Option<&Frame>, deltas: bool) -> CaptureDamage {
+    pub fn capture(&mut self, frame: &Frame, previous: Option<&Frame>, deltas: bool, quality: usize, exact: &mut bool) -> CaptureDamage {
+        // A lossy patch invalidates residuals until this tile is fully replaced.
+        let deltas = deltas && quality == 0 && *exact;
+        if quality == 0 && !*exact {
+            // Restore only when this tile next changes.
+            *exact = true;
+            return self.capture_pixels(frame, None, false);
+        }
+        *exact = quality == 0;
+        self.capture_pixels(frame, previous, deltas)
+    }
+
+    fn capture_pixels(&mut self, frame: &Frame, previous: Option<&Frame>, deltas: bool) -> CaptureDamage {
         let candidate_pixels = self.w * self.h;
         let (mut x, mut y) = self.canvas.map_or((0, 0), |c| (c[2], c[3]));
         let mut changed_pixels = candidate_pixels;
