@@ -240,7 +240,7 @@ mod macos {
         fn tenimon_capture_resize_desktop(w: i32, h: i32, scale: i32);
         fn tenimon_capture_pointer(x: f64, y: f64, button: i32, phase: i32, modifiers: i32);
         fn tenimon_capture_key(code: u32, modifiers: u32);
-        fn tenimon_capture_text(bytes: *const u8, len: usize);
+        fn tenimon_capture_text(bytes: *const u8, len: usize, typed: bool);
     }
     unsafe extern "C" fn captured(
         data: *const u8,
@@ -467,8 +467,11 @@ mod macos {
                                         STOP.store(true, Ordering::Relaxed);
                                     }
                                 }
-                                Event::Text(text) | Event::Paste(text) if control => unsafe {
-                                    tenimon_capture_text(text.as_ptr(), text.len());
+                                Event::Text(text) if control => unsafe {
+                                    tenimon_capture_text(text.as_ptr(), text.len(), true);
+                                },
+                                Event::Paste(text) if control => unsafe {
+                                    tenimon_capture_text(text.as_ptr(), text.len(), false);
                                 },
                                 Event::Key(code, mods) if control => unsafe {
                                     tenimon_capture_key(code, mods);

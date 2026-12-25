@@ -790,6 +790,8 @@ ssh --system -t 111 '/Users/tommygreen/Documents/work/tenimon-desktop/target/rel
 
 键盘支持普通 UTF-8 文本、本地输入法提交的中文／emoji、文本粘贴、Enter、Tab／Shift+Tab、Backspace、Delete、Insert、方向键、Home／End、PageUp／PageDown、F1–F12，以及 xterm 修饰键序列。Ctrl+字母按 Mac Control 投递；Alt+字符按 Option 投递；**Ctrl+Alt+字母** 映射为 Mac Command，便于 Windows/Linux 使用复制、粘贴、全选等 Mac 快捷键。方向／功能键保留 Shift、Alt、Ctrl 修饰；Ctrl+Alt 对应 Command。Tenimon 自身的标签页、分栏和复制粘贴快捷键仍由本地处理。部分传统终端编码存在固有歧义，例如 Ctrl+I 与 Tab、Ctrl+M 与 Enter 无法区分。
 
+在 Mac 上再打开 VNC 连接其他机器时，普通输入的可打印 ASCII 字符会逐个携带美式键盘对应的 Mac 键码、Shift 状态和原始字符，供内层 VNC 转发。非 ASCII 文本和通过 bracketed paste 发送的粘贴内容仍按 Unicode 文本投递。
+
 终端输入解码保留跨 SSH 数据包的 UTF-8 和控制序列边界，独立处理焦点、尺寸及鼠标消息。交互模式关闭远端 PTY 的 ISIG 和软件流控，Ctrl+C、Ctrl+S 等进入远端输入处理；启用 bracketed paste，粘贴内容作为文本投递，内容中的退出字符不会触发本地退出。单独 Escape 在短暂等待后投递；未知控制序列丢弃。正常文字通过 Core Graphics 的 Unicode 键盘事件提交，控制键通过虚拟键码提交；单窗口共享仅向当前确实聚焦的原窗口发送键盘事件。键盘输入不写日志或文件。
 
 ### macOS 锁屏与手动解锁
