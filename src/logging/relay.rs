@@ -27,6 +27,7 @@ pub fn child_environment() -> Vec<(&'static str, String)> {
 }
 
 pub(super) struct Server {
+    address: SocketAddr,
     stop: Arc<AtomicBool>,
     worker: Option<thread::JoinHandle<()>>,
 }
@@ -34,7 +35,6 @@ pub(super) struct Server {
 impl Server {
     pub(super) fn start(mut writer: NonBlocking, directory: &Path, filter: &str) -> Result<Self> {
         let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
-        listener.set_nonblocking(true)?;
         let address = listener.local_addr()?;
         let token = uuid::Uuid::new_v4().to_string();
         let environment = vec![
@@ -54,14 +54,15 @@ impl Server {
                 while !stopped.load(Ordering::Acquire) {
                     match listener.accept() {
                         Ok((mut stream, _)) => {
+                            if stopped.load(Ordering::Acquire) {
+                                break;
+                            }
                             if let Err(error) = receive(&mut stream, token.as_bytes(), &mut writer)
                             {
                                 tracing::warn!(%error, "SSH log relay rejected a record");
                             }
                         }
-                        Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                            thread::sleep(Duration::from_millis(10));
-                        }
+                        Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
                         Err(error) => {
                             tracing::error!(%error, "SSH log relay stopped");
                             break;
@@ -71,6 +72,7 @@ impl Server {
             })?;
         let _ = DESTINATION.set(environment);
         Ok(Self {
+            address,
             stop,
             worker: Some(worker),
         })
@@ -81,7 +83,10 @@ impl Drop for Server {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
         if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
+            // Wake blocking accept. If loopback is unavailable, avoid an unbounded join.
+            if worker.is_finished() || TcpStream::connect_timeout(&self.address, TIMEOUT).is_ok() {
+                let _ = worker.join();
+            }
         }
     }
 }

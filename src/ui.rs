@@ -960,8 +960,13 @@ impl TerminalUi {
         let poll = started.elapsed();
         if self.focused
             && !self.blocked()
+            && presented
             && self.app.cursor_settings.blinking
             && self.last_blink.elapsed() >= Duration::from_millis(500)
+            && self.app.tabs.get(self.app.active).is_some_and(|tab| {
+                let term = &tab.focused().term;
+                term.grid().display_offset() == 0 && term.mode().contains(TermMode::SHOW_CURSOR)
+            })
         {
             changed = true;
             self.last_blink = Instant::now();
