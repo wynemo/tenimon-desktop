@@ -3670,7 +3670,7 @@ impl Render for TerminalUi {
                         .child(label(tr("Image encoding")))
                         .child(image_codecs)
                         .child(div().text_size(rems(11. / 12.)).text_color(theme.tab_icon())
-                            .whitespace_normal().child(tr("Automatic adapts to the connection. Prefer JPEG starts compression immediately when supported; text may still use RGB. Disable JPEG keeps RGB/PNG."))))
+                            .whitespace_normal().child(tr("Automatic adapts to the connection. JPG only encodes every tile as JPEG when supported. Disable JPEG keeps RGB/PNG."))))
                 })
                 .when(!hosting && !self.app.share_address.as_deref().is_some_and(direct_share::pairing::viewer::is_paired), |form| {
                     form.child(

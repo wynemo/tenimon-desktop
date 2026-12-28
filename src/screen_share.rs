@@ -28,7 +28,7 @@ pub enum ImageCodec {
 impl ImageCodec {
     pub const ALL: [Self; 3] = [Self::Auto, Self::Jpeg, Self::Rgb];
     pub fn label(self) -> &'static str {
-        match self { Self::Auto => "Automatic", Self::Jpeg => "Prefer JPEG", Self::Rgb => "Disable JPEG" }
+        match self { Self::Auto => "Automatic", Self::Jpeg => "JPG only", Self::Rgb => "Disable JPEG" }
     }
     pub fn code(self) -> usize {
         match self { Self::Auto => 0, Self::Jpeg => 1, Self::Rgb => 2 }
@@ -667,6 +667,7 @@ mod macos {
         let mut old_grid = (0, 0);
         let mut old_canvas = false;
         let mut old_canvas_patches = false;
+        let mut jpg_only = false;
         let mut exact_tiles = Vec::new();
         let mut ack_blocked_since = None;
         let mut jpeg_adaptation = JpegAdaptation::default();
@@ -793,7 +794,7 @@ mod macos {
                 let image_quality = if matches!(o.share_quality.as_deref(), None | Some("auto")) {
                     input.image_codec.quality(quality, input.canvas_jpeg)
                 } else { quality };
-                let jpeg = jpeg_enabled(input.canvas_jpeg, jpeg_adaptation.enabled, o.share_quality.as_deref(), image_quality, input.image_codec);
+                let jpeg = encoding_mode(input.canvas_jpeg, jpeg_adaptation.enabled, o.share_quality.as_deref(), image_quality, input.image_codec);
                 let (frame, error) = {
                     let mut slot = latest.lock().unwrap();
                     (slot.0.take(), slot.1.take())
@@ -863,6 +864,10 @@ mod macos {
                         origin.1
                     );
                 }
+                if jpeg == ImageCodec::Jpeg && !jpg_only {
+                    previous = None;
+                }
+                jpg_only = jpeg == ImageCodec::Jpeg;
                 let reset = canvas != old_canvas
                     || canvas_patches != old_canvas_patches
                     || grid != old_grid
@@ -880,7 +885,7 @@ mod macos {
                 let started = Instant::now();
                 out.write_all(b"\x1b[?2026h")?;
                 if reset {
-                    tracing::info!(jpeg, quality=image_quality, codec=?input.image_codec, "Rebuild screen image baseline");
+                    tracing::info!(?jpeg, quality=image_quality, codec=?input.image_codec, "Rebuild screen image baseline");
                     delete(&mut out, count)?;
                     previous = None;
                     exact_tiles = vec![false; grid.0 * grid.1];
@@ -995,7 +1000,7 @@ mod macos {
                     let uploaded_pixels = total_uploaded_pixels.saturating_sub(stats_uploaded_pixels);
                     let changed_pixels = total_changed_pixels.saturating_sub(stats_changed_pixels);
                     tracing::info!(width=frame.w, height=frame.h, canvas, canvas_patches,
-                        jpeg, quality, jpeg_tiles=replay.jpeg_tiles, jpeg_bytes=replay.jpeg_bytes, canvas_deltas=input.canvas_deltas, total_delta_tiles, total_delta_saved_bytes,
+                        ?jpeg, quality, jpeg_tiles=replay.jpeg_tiles, jpeg_bytes=replay.jpeg_bytes, canvas_deltas=input.canvas_deltas, total_delta_tiles, total_delta_saved_bytes,
                         canvas_replay=input.canvas_replay, replay_hits=replay.hits, replay_saved_base64_bytes=replay.saved_base64_bytes,
                         candidate_pixels, uploaded_pixels, changed_pixels,
                         crop_saved_percent=if candidate_pixels == 0 { 0.0 } else { 100.0 * (1.0 - uploaded_pixels as f64 / candidate_pixels as f64) },

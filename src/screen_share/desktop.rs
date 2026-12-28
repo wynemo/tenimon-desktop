@@ -47,7 +47,7 @@ pub(super) struct View {
     canvas_patches: bool,
     canvas_deltas: bool,
     canvas_replay: bool,
-    canvas_jpeg: bool,
+    canvas_jpeg: ImageCodec,
     cells: (usize, usize),
     origin: (usize, usize),
     cell: (f64, f64),
@@ -55,7 +55,7 @@ pub(super) struct View {
 }
 
 impl View {
-    fn new(size: PtySize, canvas: bool, canvas_patches: bool, canvas_deltas: bool, canvas_replay: bool, canvas_jpeg: bool, source: (usize, usize)) -> Self {
+    fn new(size: PtySize, canvas: bool, canvas_patches: bool, canvas_deltas: bool, canvas_replay: bool, canvas_jpeg: ImageCodec, source: (usize, usize)) -> Self {
         let pitch = |pixels: u16, cells: u16, fallback: f64| {
             if pixels == 0 {
                 fallback
@@ -157,13 +157,16 @@ impl Renderer {
         self.replay.configure(&mut out, view.canvas_replay)?;
         out.extend_from_slice(b"\x1b[?2026h");
         if reset {
-            tracing::info!(jpeg=view.canvas_jpeg, quality, jpeg_tiles=self.replay.jpeg_tiles,
+            tracing::info!(jpeg=?view.canvas_jpeg, quality, jpeg_tiles=self.replay.jpeg_tiles,
                 jpeg_bytes=self.replay.jpeg_bytes, "Rebuild screen image baseline");
             delete(&mut out, self.previous_grid.0 * self.previous_grid.1)?;
             self.previous = None;
             self.exact_tiles = vec![false; nx * ny];
             self.cached_placements.clear();
             self.cached_placements.resize(nx * ny, None);
+        }
+        if view.canvas_jpeg == ImageCodec::Jpeg && self.previous_view.is_some_and(|old| old.canvas_jpeg != ImageCodec::Jpeg) {
+            self.previous = None;
         }
         let dirty = dirty_tiles(&frame, self.previous.as_ref(), grid);
         let mut batch = Vec::with_capacity(4);
@@ -204,7 +207,7 @@ impl Renderer {
         &mut self,
         batch: &mut Vec<Tile>,
         quality: usize,
-        jpeg: bool,
+        jpeg: ImageCodec,
         out: &mut Vec<u8>,
         output: &mpsc::Sender<Vec<u8>>,
     ) -> Result<()> {
@@ -414,7 +417,7 @@ pub(super) fn stream(
             let image_quality = if matches!(options.share_quality.as_deref(), None | Some("auto")) {
                 image_codec.quality(quality, canvas_jpeg)
             } else { quality };
-            let view = View::new(size, canvas.unwrap_or(false), canvas_patches, canvas_deltas, canvas_replay, jpeg_enabled(canvas_jpeg, jpeg_adaptation.enabled, options.share_quality.as_deref(), image_quality, image_codec), (frame.w, frame.h));
+            let view = View::new(size, canvas.unwrap_or(false), canvas_patches, canvas_deltas, canvas_replay, encoding_mode(canvas_jpeg, jpeg_adaptation.enabled, options.share_quality.as_deref(), image_quality, image_codec), (frame.w, frame.h));
             renderer.frame(frame, view, image_quality, output)?;
             frame_sequence = frame_sequence.wrapping_add(1);
             if acknowledge_pictures {

@@ -1,4 +1,5 @@
 use anyhow::Result;
+use super::ImageCodec;
 #[path = "quantize.rs"]
 mod quantize;
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -173,9 +174,26 @@ pub(super) struct Encoded {
     pub delta_saved_bytes: usize,
     cache_token: Option<u16>,
 }
-fn encode(mut tile: Tile, quality: usize, allow_jpeg: bool) -> Result<Encoded> {
-    let try_jpeg = allow_jpeg && quality > 0 && jpeg_suitable(&tile.rgb);
-    if !try_jpeg {
+fn encode(mut tile: Tile, quality: usize, mode: ImageCodec) -> Result<Encoded> {
+    let try_jpeg = mode == ImageCodec::Jpeg
+        || (mode == ImageCodec::Auto && quality > 0 && jpeg_suitable(&tile.rgb));
+    let mut candidate = None;
+    if try_jpeg {
+        let mut encoded = Vec::new();
+        let jpeg_quality = match quality { 1 => 80, 2 => 60, _ => 40 };
+        let result = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut encoded, jpeg_quality)
+            .encode(&tile.rgb, tile.w as u32, tile.h as u32, image::ExtendedColorType::Rgb8);
+        if mode == ImageCodec::Jpeg {
+            result?;
+            return Ok(Encoded {
+                tile, data: STANDARD.encode(encoded), compressed: false, jpeg: true,
+                delta: false, delta_saved_bytes: 0, cache_token: None,
+            });
+        }
+        if result.is_ok() {
+            candidate = Some(encoded);
+        }
+    } else {
         quantize::apply(&mut tile.rgb, tile.w, tile.h, quality);
     }
     // Keep tiny typing/cursor patches cheap; larger patches benefit from a
@@ -202,25 +220,18 @@ fn encode(mut tile: Tile, quality: usize, allow_jpeg: bool) -> Result<Encoded> {
         }
     }
     tile.delta_rgb.clear();
-    let mut jpeg = false;
-    if try_jpeg {
-        let mut encoded = Vec::new();
-        let jpeg_quality = match quality { 1 => 80, 2 => 60, _ => 40 };
-        let result = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut encoded, jpeg_quality)
-            .encode(&tile.rgb, tile.w as u32, tile.h as u32, image::ExtendedColorType::Rgb8);
-        // Keep RGB for small/flat updates, or if JPEG encoding fails.
-        if result.is_ok() && encoded.len() + 16 < zipped.len().min(tile.rgb.len()) {
-            zipped = encoded;
-            compressed = false;
-            jpeg = true;
-        }
+    if let Some(encoded) = candidate.filter(|bytes| bytes.len() + 16 < zipped.len().min(tile.rgb.len())) {
+        return Ok(Encoded {
+            tile, data: STANDARD.encode(encoded), compressed: false, jpeg: true,
+            delta: false, delta_saved_bytes: 0, cache_token: None,
+        });
     }
-    let data = STANDARD.encode(if compressed || jpeg { &zipped } else { &tile.rgb });
+    let data = STANDARD.encode(if compressed { &zipped } else { &tile.rgb });
     Ok(Encoded {
         tile,
         data,
         compressed,
-        jpeg,
+        jpeg: false,
         delta,
         delta_saved_bytes,
         cache_token: None,
@@ -242,13 +253,14 @@ fn jpeg_suitable(rgb: &[u8]) -> bool {
 }
 
 // Fixed RGB quality choices remain RGB; automatic quality can negotiate JPEG.
-pub(super) fn jpeg_enabled(supported: bool, under_pressure: bool, preference: Option<&str>, quality: usize, codec: super::ImageCodec) -> bool {
-    supported && quality > 0 && matches!(preference, None | Some("auto"))
-        && match codec {
-            super::ImageCodec::Auto => under_pressure,
-            super::ImageCodec::Jpeg => true,
-            super::ImageCodec::Rgb => false,
-        }
+pub(super) fn encoding_mode(supported: bool, under_pressure: bool, preference: Option<&str>, quality: usize, codec: ImageCodec) -> ImageCodec {
+    if !supported || quality == 0 || !matches!(preference, None | Some("auto")) {
+        return ImageCodec::Rgb;
+    }
+    match codec {
+        ImageCodec::Auto if !under_pressure => ImageCodec::Rgb,
+        mode => mode,
+    }
 }
 
 // Observe end-to-end pressure (bounded output writes plus ACK backpressure),
@@ -363,13 +375,13 @@ impl ReplaySender {
     }
 }
 pub(super) struct EncoderPool {
-    jobs: Option<std::sync::mpsc::SyncSender<(Tile, usize, bool)>>,
+    jobs: Option<std::sync::mpsc::SyncSender<(Tile, usize, ImageCodec)>>,
     results: std::sync::mpsc::Receiver<Result<Encoded>>,
     workers: Vec<std::thread::JoinHandle<()>>,
 }
 impl EncoderPool {
     pub fn new() -> Self {
-        let (jobs, work) = std::sync::mpsc::sync_channel::<(Tile, usize, bool)>(4);
+        let (jobs, work) = std::sync::mpsc::sync_channel::<(Tile, usize, ImageCodec)>(4);
         let work = Arc::new(Mutex::new(work));
         let (done, results) = std::sync::mpsc::sync_channel(4);
         let workers = (0..4)
@@ -393,7 +405,7 @@ impl EncoderPool {
             workers,
         }
     }
-    pub fn batch(&self, tiles: &mut [Tile], quality: usize, jpeg: bool) -> Result<Vec<Encoded>> {
+    pub fn batch(&self, tiles: &mut [Tile], quality: usize, jpeg: ImageCodec) -> Result<Vec<Encoded>> {
         for t in tiles.iter_mut() {
             let tile = Tile {
                 id: t.id,

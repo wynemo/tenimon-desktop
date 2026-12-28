@@ -445,10 +445,7 @@ impl Graphics {
                 Action::Text(bytes) => parser.advance(term, &bytes),
                 Action::Abort => self.transfer = None,
                 Action::CanvasQuery => {
-                    term.graphics_reply(format!(
-                        "\x1b[?9002;{}$y",
-                        if self.enabled { 1 } else { 0 }
-                    ));
+                    // Send the codec before canvas readiness can trigger the first frame.
                     term.graphics_reply(format!(
                         "\x1b[?9007;{}$y",
                         if self.enabled { 1 } else { 0 }
@@ -468,6 +465,10 @@ impl Graphics {
                     if self.enabled {
                         term.graphics_reply(format!("\x1b[?9013;{}t", self.image_codec.code()));
                     }
+                    term.graphics_reply(format!(
+                        "\x1b[?9002;{}$y",
+                        if self.enabled { 1 } else { 0 }
+                    ));
                 }
                 Action::CellCountQuery => {
                     term.graphics_reply(format!(
