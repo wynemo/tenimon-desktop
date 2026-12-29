@@ -941,6 +941,7 @@ mod macos {
                     }
                 }
                 count = id;
+                let mut uploaded = false;
                 // At most four workers and four compressed tiles resident at once.
                 for batch in tiles.chunks_mut(4) {
                     let encoded = encoders.batch(batch, image_quality, jpeg)?;
@@ -951,6 +952,7 @@ mod macos {
                         total_bytes += sent.bytes;
                         total_uploaded_pixels -= sent.reused_pixels;
                         total_tiles += usize::from(sent.bytes > 0);
+                        uploaded |= sent.bytes > 0;
                     }
                     out.flush()?;
                     if STOP.load(Ordering::Relaxed) {
@@ -958,8 +960,13 @@ mod macos {
                     }
                 }
                 out.write_all(b"\x1b[?2026l")?;
-                frame_sequence = frame_sequence.wrapping_add(1);
-                if acknowledgments != 0 { write!(out, "\x1b]777;yiterm;frame={frame_sequence}\x1b\\")?; }
+                // A cache-only frame carries no upload for the viewer to apply, so
+                // its acknowledgment would never arrive and the next frame would
+                // stay blocked on the acknowledgment window.
+                if uploaded {
+                    frame_sequence = frame_sequence.wrapping_add(1);
+                    if acknowledgments != 0 { write!(out, "\x1b]777;yiterm;frame={frame_sequence}\x1b\\")?; }
+                }
                 out.flush()?;
                 // Commit only after every dirty tile was written successfully.
                 previous = current.clone();
