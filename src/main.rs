@@ -1011,7 +1011,7 @@ enum SplitDirection {
     Down,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 enum PaneLayout {
     Leaf(usize),
     Split {
@@ -1023,6 +1023,32 @@ enum PaneLayout {
 }
 
 impl PaneLayout {
+    // Divider drags change ratios without changing the pane geometry's indices.
+    fn same_structure(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Leaf(left), Self::Leaf(right)) => left == right,
+            (
+                Self::Split {
+                    direction: left_direction,
+                    first: left_first,
+                    second: left_second,
+                    ..
+                },
+                Self::Split {
+                    direction: right_direction,
+                    first: right_first,
+                    second: right_second,
+                    ..
+                },
+            ) => {
+                left_direction == right_direction
+                    && left_first.same_structure(right_first)
+                    && left_second.same_structure(right_second)
+            }
+            _ => false,
+        }
+    }
+
     fn split(&mut self, pane: usize, new_pane: usize, direction: SplitDirection) {
         match self {
             Self::Leaf(index) if *index == pane => {

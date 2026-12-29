@@ -487,6 +487,7 @@ pub(super) struct TerminalUi {
     viewer_scroll: gpui::UniformListScrollHandle,
     files_split: gpui::Entity<gpui_component::resizable::ResizableState>,
     panes: Vec<PaneGeometry>,
+    geometry_for: Option<(u64, usize, PaneLayout)>,
     dividers: Vec<Divider>,
     dragging: Option<Divider>,
     cell: gpui::Size<Pixels>,
@@ -810,6 +811,7 @@ impl TerminalUi {
             app,
             focus,
             panes: vec![],
+            geometry_for: None,
             dividers: vec![],
             dragging: None,
             cell: size(px(9.6), px(TERMINAL_FONT_SIZE * TERMINAL_LINE_HEIGHT)),
@@ -1453,7 +1455,9 @@ impl TerminalUi {
         {
             self.cell.width = advance.width;
         }
-        self.app.tabs[self.app.active].layout.geometry(
+        let tab = &self.app.tabs[self.app.active];
+        self.geometry_for = Some((tab.id, tab.panes.len(), tab.layout.clone()));
+        tab.layout.geometry(
             bounds,
             &mut vec![],
             &mut self.panes,
@@ -1489,8 +1493,26 @@ impl TerminalUi {
             }
         }
     }
+    fn geometry_is_current(&self) -> bool {
+        self.app.tabs.get(self.app.active).is_some_and(|tab| {
+            self.geometry_for
+                .as_ref()
+                .is_some_and(|(id, pane_count, layout)| {
+                    *id == tab.id
+                        && *pane_count == tab.panes.len()
+                        && layout.same_structure(&tab.layout)
+                })
+        })
+    }
     fn hit(&self, pos: UiPoint<Pixels>) -> Option<PaneGeometry> {
-        self.panes.iter().find(|p| p.outer.contains(&pos)).cloned()
+        if !self.geometry_is_current() {
+            return None;
+        }
+        let pane_count = self.app.tabs[self.app.active].panes.len();
+        self.panes
+            .iter()
+            .find(|p| p.index < pane_count && p.outer.contains(&pos))
+            .cloned()
     }
     fn mouse_down(
         &mut self,
@@ -1499,6 +1521,9 @@ impl TerminalUi {
         cx: &mut ViewContext<Self>,
     ) {
         if self.blocked() {
+            return;
+        }
+        if !self.geometry_is_current() {
             return;
         }
         if event.button == MouseButton::Left
@@ -1607,6 +1632,11 @@ impl TerminalUi {
         if self.blocked() {
             return;
         }
+        if !self.geometry_is_current() {
+            self.dragging = None;
+            self.hover = None;
+            return;
+        }
         if let Some(divider) = &self.dragging {
             if !event.dragging() {
                 self.dragging = None;
@@ -1694,6 +1724,9 @@ impl TerminalUi {
     fn mouse_up(&mut self, event: &MouseUpEvent, _: &mut Window, cx: &mut ViewContext<Self>) {
         self.dragging = None;
         if self.blocked() {
+            return;
+        }
+        if !self.geometry_is_current() {
             return;
         }
         let index = self.app.tabs[self.app.active].active;
