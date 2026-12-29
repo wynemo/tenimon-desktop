@@ -32,7 +32,7 @@ impl TerminalUi {
             panel = panel.child(group);
         }
         panel = panel.child(div().text_size(rems(11. / 12.)).text_color(theme.tab_icon())
-            .whitespace_normal().child(tr("Rates cover terminal data, not network overhead. Image counters count decoded tiles, not frames. Idle shows the last received encoding.")))
+            .whitespace_normal().child(tr("Rates cover terminal data, not network overhead. Image counters count decoded tiles, not frames. Cache replays and redisplacements reuse cached pixels, so they carry no encoding. Idle shows the last received encoding.")))
             .child(div().flex().justify_end().gap(px(8.))
                 .child(self.button("copy-connection-info", tr("Copy"), cx, move |_, _, cx| {
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy.clone()));
