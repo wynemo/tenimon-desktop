@@ -163,7 +163,9 @@ struct Reception {
     // Placements that reused cached pixels instead of transferring another
     // payload. They carry no format, so they must not count as RGB/RGBA.
     replays: u64,
-    placed: u64,
+    // Every successful a=p placement, including the first one for a fresh
+    // upload. This is a layout figure, not a measure of moved tiles.
+    placements: u64,
 }
 
 pub struct Graphics {
@@ -579,7 +581,7 @@ impl Graphics {
         if action == b'p' {
             let result = self.place(&c, term);
             if result.is_ok() {
-                self.reception.placed = self.reception.placed.saturating_add(1);
+                self.reception.placements = self.reception.placements.saturating_add(1);
             }
             reply(term, &c, result.err().unwrap_or("OK"));
             return;
@@ -786,7 +788,7 @@ impl Graphics {
             ("RGB/RGBA tiles decoded", self.reception.tiles[0].to_string()),
             ("PNG tiles decoded", self.reception.tiles[1].to_string()),
             ("Cache replays applied", self.reception.replays.to_string()),
-            ("Tiles redisplaced", self.reception.placed.to_string()),
+            ("Tile placements", self.reception.placements.to_string()),
             ("Image cache", super::connection_info::bytes(self.cache_size() as u64)),
         ];
         if let Some((_, w, h)) = self.reception.last {
