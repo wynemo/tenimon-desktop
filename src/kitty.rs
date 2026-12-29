@@ -155,10 +155,17 @@ pub struct Draw<'a> {
 }
 #[derive(Default)]
 struct Reception {
-    tiles: [u64; 3], // RGB/RGBA, PNG, JPEG. Successful decodes, not video frames.
+    // Successful upload decodes, not video frames.
+    tiles: [u64; 3], // RGB/RGBA, PNG, JPEG.
     jpeg_bytes: u64,
     recent: [Option<Instant>; 3],
     last: Option<(usize, u32, u32)>,
+    // Placements that reused cached pixels instead of transferring another
+    // payload. They carry no format, so they must not count as RGB/RGBA.
+    replays: u64,
+    // Every successful a=p placement, including the first one for a fresh
+    // upload. This is a layout figure, not a measure of moved tiles.
+    placements: u64,
 }
 
 pub struct Graphics {
@@ -557,6 +564,7 @@ impl Graphics {
                 reply(term, &c, "ENOENT:replay reference");
                 return;
             };
+            self.reception.replays = self.reception.replays.saturating_add(1);
             // Replayed pixels are absolute, even if the original upload used a
             // temporal residual. Restore them through the normal canvas path.
             c.insert(b'a', i64::from(b't'));
@@ -572,6 +580,9 @@ impl Graphics {
         }
         if action == b'p' {
             let result = self.place(&c, term);
+            if result.is_ok() {
+                self.reception.placements = self.reception.placements.saturating_add(1);
+            }
             reply(term, &c, result.err().unwrap_or("OK"));
             return;
         }
@@ -776,6 +787,8 @@ impl Graphics {
             ("JPEG payload received", super::connection_info::bytes(self.reception.jpeg_bytes)),
             ("RGB/RGBA tiles decoded", self.reception.tiles[0].to_string()),
             ("PNG tiles decoded", self.reception.tiles[1].to_string()),
+            ("Cache replays applied", self.reception.replays.to_string()),
+            ("Tile placements", self.reception.placements.to_string()),
             ("Image cache", super::connection_info::bytes(self.cache_size() as u64)),
         ];
         if let Some((_, w, h)) = self.reception.last {

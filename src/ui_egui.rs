@@ -1630,7 +1630,7 @@ impl eframe::App for TerminalApp {
                         });
                     }
                     ui.add_space(12.);
-                    ui.small(tr("Rates cover terminal data, not network overhead. Image counters count decoded tiles, not frames. Idle shows the last received encoding."));
+                    ui.small(tr("Rates cover terminal data, not network overhead. Image counters count decoded tiles, not frames. Cache replays reuse cached pixels and carry no encoding; tile placements count layout operations, including the first placement of a fresh upload. Idle shows the last received encoding."));
                 });
                 ui.horizontal(|ui| {
                     if ui.button(tr("Copy")).clicked() { ctx.copy_text(copy); }

@@ -119,6 +119,9 @@ struct Renderer {
     previous_grid: (usize, usize),
     exact_tiles: Vec<bool>,
     cached_placements: Vec<Option<[usize; 4]>>,
+    // False when the last frame reused cache replay only. Replay hits write
+    // commands but reuse no pixels, so the frame has no cache entry to reuse.
+    uploaded: bool,
 }
 
 impl Renderer {
@@ -131,6 +134,7 @@ impl Renderer {
             previous_grid: (0, 0),
             exact_tiles: Vec::new(),
             cached_placements: Vec::new(),
+            uploaded: false,
         }
     }
 
@@ -213,7 +217,7 @@ impl Renderer {
     ) -> Result<()> {
         if !batch.is_empty() {
             for image in self.encoders.batch(batch, quality, jpeg)? {
-                self.replay.send(out, image, quality)?;
+                self.uploaded |= self.replay.send(out, image, quality)?.bytes > 0;
             }
             batch.clear();
         }
@@ -418,9 +422,13 @@ pub(super) fn stream(
                 image_codec.quality(quality, canvas_jpeg)
             } else { quality };
             let view = View::new(size, canvas.unwrap_or(false), canvas_patches, canvas_deltas, canvas_replay, encoding_mode(canvas_jpeg, jpeg_adaptation.enabled, options.share_quality.as_deref(), image_quality, image_codec), (frame.w, frame.h));
+            renderer.uploaded = false;
             renderer.frame(frame, view, image_quality, output)?;
-            frame_sequence = frame_sequence.wrapping_add(1);
-            if acknowledge_pictures {
+            // A cache-only frame carries no upload for the viewer to apply, so
+            // its acknowledgment would never arrive and the next frame would
+            // stay blocked on the acknowledgment window.
+            if acknowledge_pictures && renderer.uploaded {
+                frame_sequence = frame_sequence.wrapping_add(1);
                 output.blocking_send(format!("\x1b]777;yiterm;frame={frame_sequence}\x1b\\").into_bytes())
                     .map_err(|_| io::Error::from(io::ErrorKind::BrokenPipe))?;
             }

@@ -690,7 +690,10 @@ mod macos {
         let mut applied_quality = None;
         let mut frame_sequence = 0usize;
         let mut acknowledgment_baseline = 0usize;
-        let mut stats_sequence = 0usize;
+        // Picture updates actually written, including cache-only replays, so
+        // the reported rate is not limited to frames that carry uploads.
+        let mut sent_frames = 0usize;
+        let mut stats_frames = 0usize;
         let mut stats_bytes = 0usize;
         let mut total_candidate_pixels = 0usize;
         let mut total_uploaded_pixels = 0usize;
@@ -941,6 +944,7 @@ mod macos {
                     }
                 }
                 count = id;
+                let mut uploaded = false;
                 // At most four workers and four compressed tiles resident at once.
                 for batch in tiles.chunks_mut(4) {
                     let encoded = encoders.batch(batch, image_quality, jpeg)?;
@@ -951,6 +955,7 @@ mod macos {
                         total_bytes += sent.bytes;
                         total_uploaded_pixels -= sent.reused_pixels;
                         total_tiles += usize::from(sent.bytes > 0);
+                        uploaded |= sent.bytes > 0;
                     }
                     out.flush()?;
                     if STOP.load(Ordering::Relaxed) {
@@ -958,8 +963,14 @@ mod macos {
                     }
                 }
                 out.write_all(b"\x1b[?2026l")?;
-                frame_sequence = frame_sequence.wrapping_add(1);
-                if acknowledgments != 0 { write!(out, "\x1b]777;yiterm;frame={frame_sequence}\x1b\\")?; }
+                // A cache-only frame carries no upload for the viewer to apply, so
+                // its acknowledgment would never arrive and the next frame would
+                // stay blocked on the acknowledgment window.
+                sent_frames = sent_frames.wrapping_add(1);
+                if uploaded {
+                    frame_sequence = frame_sequence.wrapping_add(1);
+                    if acknowledgments != 0 { write!(out, "\x1b]777;yiterm;frame={frame_sequence}\x1b\\")?; }
+                }
                 out.flush()?;
                 // Commit only after every dirty tile was written successfully.
                 previous = current.clone();
@@ -994,7 +1005,7 @@ mod macos {
                 }
                 if last_stats.elapsed() >= Duration::from_secs(5) {
                     let seconds = last_stats.elapsed().as_secs_f64();
-                    let sent_fps = frame_sequence.saturating_sub(stats_sequence) as f64 / seconds;
+                    let sent_fps = sent_frames.saturating_sub(stats_frames) as f64 / seconds;
                     let image_kib_per_second = total_bytes.saturating_sub(stats_bytes) as f64 / seconds / 1024.0;
                     let candidate_pixels = total_candidate_pixels.saturating_sub(stats_candidate_pixels);
                     let uploaded_pixels = total_uploaded_pixels.saturating_sub(stats_uploaded_pixels);
@@ -1014,7 +1025,7 @@ mod macos {
                         elapsed.as_millis(),
                         previous.as_ref().map_or(0, |p| p.pixels.len())
                     ); }
-                    stats_sequence = frame_sequence;
+                    stats_frames = sent_frames;
                     stats_bytes = total_bytes;
                     stats_candidate_pixels = total_candidate_pixels;
                     stats_uploaded_pixels = total_uploaded_pixels;
