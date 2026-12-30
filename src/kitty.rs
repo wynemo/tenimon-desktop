@@ -1,6 +1,11 @@
 //! Static Kitty graphics over direct APC data transmission. No filesystem access.
 use super::{Listener, Processor, Term};
-use alacritty_terminal::{grid::Dimensions, vte::ansi::Handler};
+use alacritty_terminal::{
+    grid::Dimensions,
+    index::{Column, Line},
+    term::graphics_placeholders::Placeholder,
+    vte::ansi::Handler,
+};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use tenimon::screen_share::replay::{ReplayStore, SLOTS};
 use std::{
@@ -145,6 +150,17 @@ struct Placement {
     z: i32,
     canvas: Option<Canvas>,
 }
+/// A prototype for pictures addressed by grid cells, independent of cursor
+/// anchors. The size in cells is fixed when the prototype is created.
+struct VirtualPlacement {
+    image: u32,
+    id: u32,
+    screen: usize,
+    epoch: u64,
+    cols: u32,
+    rows: u32,
+    z: i32,
+}
 pub struct Draw<'a> {
     pub picture: &'a Picture,
     /// Left, top, right, and bottom in logical pixels relative to the viewport.
@@ -190,6 +206,7 @@ pub struct Graphics {
     replay_images: ReplayStore<image::RgbaImage>,
     replay_pending: BTreeMap<u32, u16>,
     placements: Vec<Placement>,
+    virtual_placements: Vec<VirtualPlacement>,
     next_image: u32,
     next_anchor: u64,
     pub cell: [f32; 2],
@@ -219,6 +236,7 @@ impl Graphics {
             replay_images: ReplayStore::new(),
             replay_pending: BTreeMap::new(),
             placements: Vec::new(),
+            virtual_placements: Vec::new(),
             next_image: 0x80000000,
             next_anchor: 1,
             cell: [8., 20.],
@@ -520,6 +538,7 @@ impl Graphics {
         }
         self.placements
             .retain(|p| term.has_graphics_anchor(p.anchor));
+        self.prune_virtual_placements(term);
         // Anonymous images have no future addressable uses.
         self.images.retain(|id, _| {
             !self.anonymous.contains(id) || self.placements.iter().any(|p| p.image == *id)
@@ -534,7 +553,13 @@ impl Graphics {
         self.delta_images.retain(|id| self.images.contains_key(id));
         self.replay_pending.retain(|id, _| self.images.contains_key(id));
     }
+    fn prune_virtual_placements(&mut self, term: &Term<Listener>) {
+        let epochs = term.graphics_screen_epochs();
+        self.virtual_placements.retain(|p| p.epoch == epochs[p.screen]);
+    }
+
     fn command(&mut self, bytes: &[u8], term: &mut Term<Listener>) {
+        self.prune_virtual_placements(term);
         let (header, payload) = bytes.split_once_byte(b';');
         let Ok(mut c) = controls(header) else {
             self.transfer = None;
@@ -614,7 +639,9 @@ impl Graphics {
         }
         let format = get(&c, b'f', 32);
         if !matches!(format, 24 | 32 | 100 | 101)
-            || get(&c, b'U', 0) != 0
+            || get(&c, b'U', 0) > 1
+            || (get(&c, b'U', 0) == 1
+                && (get(&c, b'a', b't' as i64) != b'T' as i64 || get(&c, b'i', 0) == 0))
             || c.contains_key(&b'P')
             || c.contains_key(&b'I')
         {
@@ -818,6 +845,7 @@ impl Graphics {
                 true
             }
         });
+        self.virtual_placements.retain(|p| p.image != id);
         self.images.remove(&id);
         self.canvas_images.remove(&id);
         self.delta_images.remove(&id);
@@ -825,8 +853,11 @@ impl Graphics {
         self.anonymous.remove(&id);
     }
     fn place(&mut self, c: &Controls, term: &mut Term<Listener>) -> Result<(), &'static str> {
-        if get(c, b'U', 0) != 0 || c.contains_key(&b'P') || c.contains_key(&b'I') {
+        if get(c, b'U', 0) > 1 || c.contains_key(&b'P') || c.contains_key(&b'I') {
             return Err("ENOTSUP:placement mode");
+        }
+        if get(c, b'U', 0) == 1 {
+            return self.place_virtual(c, term);
         }
         let id = get(c, b'i', 0) as u32;
         let image = self.images.get(&id).ok_or("ENOENT:unknown image")?;
@@ -981,7 +1012,11 @@ impl Graphics {
                 true
             }
         });
-        if self.placements.len() >= MAX_PLACEMENTS {
+        if pid != 0 {
+            let screen = term.graphics_screen();
+            self.virtual_placements.retain(|p| !(p.image == id && p.id == pid && p.screen == screen));
+        }
+        if self.placements.len() + self.virtual_placements.len() >= MAX_PLACEMENTS {
             return Err("ENOSPC:placement limit");
         }
         let anchor = self.next_anchor;
@@ -1024,6 +1059,68 @@ impl Graphics {
         self.placements.push(placement);
         Ok(())
     }
+    fn place_virtual(&mut self, c: &Controls, term: &mut Term<Listener>) -> Result<(), &'static str> {
+        let id = get(c, b'i', 0) as u32;
+        let pid = get(c, b'p', 0) as u32;
+        if id == 0 {
+            return Err("EINVAL:virtual placement requires image ID");
+        }
+        if [b'D', b'E', b'N', b'O'].iter().any(|k| c.contains_key(k))
+            || self.delta_images.contains(&id)
+            || self.replay_pending.contains_key(&id)
+        {
+            return Err("ENOTSUP:virtual canvas placement");
+        }
+        let image = self.images.get(&id).ok_or("ENOENT:unknown image")?;
+        // ratatui-image omits c/r and sends a bitmap sized to the terminal's
+        // current cell pixels. Capture these dimensions once so font changes
+        // and display reflow don't change the placeholder address space.
+        let [cell_width, cell_height] = self.cell_pixels();
+        let cells = |key, length: u32, cell: u16| {
+            let given = get(c, key, 0) as u32;
+            if given == 0 {
+                length.div_ceil(u32::from(cell))
+            } else {
+                given
+            }
+        };
+        let cols = cells(b'c', image.width, cell_width);
+        let rows = cells(b'r', image.height, cell_height);
+        if cols == 0 || rows == 0 || cols > 65535 || rows > 65535 {
+            return Err("EINVAL:virtual placement dimensions");
+        }
+        let screen = term.graphics_screen();
+        let epoch = term.graphics_screen_epochs()[screen];
+        let existing = self.virtual_placements.iter().position(|p| {
+            p.image == id && p.id == pid && p.screen == screen && p.epoch == epoch
+        });
+        if let Some(index) = existing {
+            self.virtual_placements[index] = VirtualPlacement {
+                image: id, id: pid, screen, epoch, cols, rows, z: get(c, b'z', 0) as i32,
+            };
+            return Ok(());
+        }
+        if self.placements.len() + self.virtual_placements.len() >= MAX_PLACEMENTS {
+            return Err("ENOSPC:placement limit");
+        }
+        if pid != 0 {
+            self.placements.retain(|p| {
+                if p.image == id && p.id == pid && term.graphics_anchors.contains_key(&p.anchor) {
+                    term.remove_graphics_anchor(p.anchor);
+                    false
+                } else {
+                    true
+                }
+            });
+        }
+        self.virtual_placements.push(VirtualPlacement {
+            image: id, id: pid, screen, epoch, cols, rows, z: get(c, b'z', 0) as i32,
+        });
+        // Nothing is drawn and the cursor does not move until cells refer to
+        // this prototype. Keeping it after ED/overwrite is intentional.
+        Ok(())
+    }
+
     fn canvas_scale(&self, p: &Placement, canvas: &Canvas) -> f64 {
         (p.cols as f64 * self.cell[0] as f64 / canvas.width as f64)
             .min(p.rows as f64 * self.cell[1] as f64 / canvas.height as f64)
@@ -1055,6 +1152,18 @@ impl Graphics {
         let id = get(c, b'i', 0) as u32;
         let pid = get(c, b'p', 0) as u32;
         let mut removed = Vec::new();
+        if matches!(mode, b'i' | b'I') {
+            let screen = term.graphics_screen();
+            self.virtual_placements.retain(|p| {
+                let remove = p.screen == screen && p.image == id && (pid == 0 || pid == p.id);
+                if remove {
+                    removed.push(p.image);
+                }
+                !remove
+            });
+        }
+        // d=a/A affects physical placements, not virtual prototypes; the
+        // application changes or erases the placeholder cells themselves.
         self.placements.retain(|p| {
             let remove = if matches!(mode, b'i' | b'I') {
                 p.image == id && (pid == 0 || pid == p.id)
@@ -1074,7 +1183,9 @@ impl Graphics {
                 removed.push(id);
             }
             self.images.retain(|id, _| {
-                !removed.contains(id) || self.placements.iter().any(|p| p.image == *id)
+                !removed.contains(id)
+                    || self.placements.iter().any(|p| p.image == *id)
+                    || self.virtual_placements.iter().any(|p| p.image == *id)
             });
         }
         self.canvas_images.retain(|id, _| self.placements.iter().any(|p| p.image == *id));
@@ -1125,8 +1236,96 @@ impl Graphics {
                 ],
             });
         }
+        self.draw_virtual_placements(term, &mut draws);
         draws.sort_by_key(|d| d.z);
         draws
+    }
+
+    fn draw_virtual_placements<'a>(&'a self, term: &Term<Listener>, draws: &mut Vec<Draw<'a>>) {
+        let screen = term.graphics_screen();
+        let epoch = term.graphics_screen_epochs()[screen];
+        if !self.virtual_placements.iter().any(|p| p.screen == screen && p.epoch == epoch) {
+            return;
+        }
+        let offset = term.grid().display_offset() as i32;
+        for row in 0..term.screen_lines() {
+            let line = &term.grid()[Line(row as i32 - offset)];
+            let mut previous = None;
+            let mut run: Option<(usize, Placeholder, usize)> = None;
+            for col in 0..term.columns() {
+                let current = Placeholder::from_cell(&line[Column(col)], previous);
+                previous = current;
+                // Batch adjacent, consecutive source cells into a single
+                // image draw instead of issuing a draw for every placeholder.
+                if let Some(p) = current {
+                    if let Some((_, first, count)) = run.as_mut() {
+                        if p.image == first.image && p.placement == first.placement
+                            && p.row == first.row && p.column == first.column + *count as u32
+                        {
+                            *count += 1;
+                            continue;
+                        }
+                    }
+                }
+                if let Some((start, p, count)) = run.take() {
+                    self.draw_virtual_run(screen, epoch, row, start, p, count, draws);
+                }
+                if let Some(p) = current {
+                    run = Some((col, p, 1));
+                }
+            }
+            if let Some((start, p, count)) = run {
+                self.draw_virtual_run(screen, epoch, row, start, p, count, draws);
+            }
+        }
+    }
+
+    fn draw_virtual_run<'a>(
+        &'a self, screen: usize, epoch: u64, row: usize, col: usize,
+        address: Placeholder, count: usize, draws: &mut Vec<Draw<'a>>,
+    ) {
+        let Some(p) = self.virtual_placements.iter().find(|p| {
+            p.screen == screen && p.epoch == epoch && p.image == address.image
+                && (address.placement == 0 || address.placement == p.id)
+        }) else { return };
+        let Some(image) = self.images.get(&p.image) else { return };
+        if address.row >= p.rows || address.column >= p.cols {
+            return;
+        }
+        let cw = f64::from(self.cell[0]);
+        let ch = f64::from(self.cell[1]);
+        let w = f64::from(image.width);
+        let h = f64::from(image.height);
+        let box_w = f64::from(p.cols) * cw;
+        let box_h = f64::from(p.rows) * ch;
+        let scale = (box_w / w).min(box_h / h);
+        let (fit_w, fit_h) = (w * scale, h * scale);
+        // Fit the entire image, centered in the virtual rectangle. Only draw
+        // the part whose placeholder cells are present on the current screen.
+        let left = col as f64 * cw;
+        let top = row as f64 * ch;
+        let origin_x = left - f64::from(address.column) * cw + (box_w - fit_w) / 2.;
+        let origin_y = top - f64::from(address.row) * ch + (box_h - fit_h) / 2.;
+        let count = count.min((p.cols - address.column) as usize);
+        let edges = [
+            left.max(origin_x),
+            top.max(origin_y),
+            (left + count as f64 * cw).min(origin_x + fit_w),
+            (top + ch).min(origin_y + fit_h),
+        ];
+        if edges[0] >= edges[2] || edges[1] >= edges[3] {
+            return;
+        }
+        let uv = [
+            ((edges[0] - origin_x) / fit_w).clamp(0., 1.) as f32,
+            ((edges[1] - origin_y) / fit_h).clamp(0., 1.) as f32,
+            ((edges[2] - origin_x) / fit_w).clamp(0., 1.) as f32,
+            ((edges[3] - origin_y) / fit_h).clamp(0., 1.) as f32,
+        ];
+        if uv[0] >= uv[2] || uv[1] >= uv[3] {
+            return;
+        }
+        draws.push(Draw { picture: image, edges, uv, z: p.z });
     }
 }
 fn get(c: &Controls, key: u8, default: i64) -> i64 {

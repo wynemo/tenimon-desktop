@@ -109,9 +109,9 @@ fn terminal_cell_rect(origin: egui::Pos2, cell: Vec2, column: usize, row: usize)
     )
 }
 
-fn paint_graphics(pane: &TerminalSession, rect: Rect, above_text: bool, ui: &egui::Ui) {
+fn paint_graphics(draws: &[kitty::Draw<'_>], rect: Rect, above_text: bool, ui: &egui::Ui) {
     let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-    for draw in pane.graphics.draws(&pane.term) {
+    for draw in draws {
         if (draw.z >= 0) != above_text {
             continue;
         }
@@ -571,7 +571,8 @@ impl TerminalSession {
         for (background, bg) in backgrounds {
             ui.painter().rect_filled(background, 0.0, bg);
         }
-        paint_graphics(self, rect, false, ui);
+        let graphics = self.graphics.draws(&self.term);
+        paint_graphics(&graphics, rect, false, ui);
         for indexed in &cells {
             let row = indexed.point.line.0 + offset as i32;
             if row < 0 {
@@ -584,9 +585,11 @@ impl TerminalSession {
             } else {
                 terminal_colors(indexed.cell, theme).0
             };
-            if !indexed.cell.flags.intersects(
-                Flags::HIDDEN | Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER,
-            ) {
+            if indexed.cell.c != alacritty_terminal::term::graphics_placeholders::PLACEHOLDER
+                && !indexed.cell.flags.intersects(
+                    Flags::HIDDEN | Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER,
+                )
+            {
                 let text = terminal_cell_text(indexed.cell);
                 let width = cell.x
                     * if indexed.cell.flags.contains(Flags::WIDE_CHAR) {
@@ -628,7 +631,7 @@ impl TerminalSession {
                 }
             }
         }
-        paint_graphics(self, rect, true, ui);
+        paint_graphics(&graphics, rect, true, ui);
         if focused
             && offset == 0
             && self.term.mode().contains(TermMode::SHOW_CURSOR)
@@ -664,7 +667,9 @@ impl TerminalSession {
             ui.painter().rect_filled(shape, 0.0, theme.cursor());
             if self.cursor_settings.shape == CursorShape::Block {
                 let cell_content = &self.term.grid()[point];
-                if !cell_content.flags.contains(Flags::HIDDEN) {
+                if cell_content.c != alacritty_terminal::term::graphics_placeholders::PLACEHOLDER
+                    && !cell_content.flags.contains(Flags::HIDDEN)
+                {
                     let text = terminal_cell_text(cell_content);
                     let fg = theme.background();
                     let galley = fit_terminal_galley(

@@ -28,6 +28,7 @@ use crate::vte::ansi::{
 
 pub mod cell;
 pub mod color;
+pub mod graphics_placeholders;
 pub mod search;
 
 /// Minimum number of columns.
@@ -269,6 +270,9 @@ pub struct Term<T> {
     /// Image anchors in the active and inactive grids (owned by the frontend).
     pub graphics_anchors: std::collections::BTreeMap<u64, Point>,
     inactive_graphics_anchors: std::collections::BTreeMap<u64, Point>,
+    // Virtual placements belong to a screen lifetime, not to a fixed anchor.
+    graphics_screen_epochs: [u64; 2],
+    graphics_has_placeholders: bool,
 
     /// Terminal focus controlling the cursor shape.
     pub is_focused: bool,
@@ -429,6 +433,8 @@ impl<T> Term<T> {
         Term {
             graphics_anchors: Default::default(),
             inactive_graphics_anchors: Default::default(),
+            graphics_screen_epochs: [0; 2],
+            graphics_has_placeholders: false,
             inactive_grid,
             scroll_region,
             event_proxy,
@@ -685,6 +691,10 @@ impl<T> Term<T> {
         self.vi_mode_cursor.point.line += delta;
 
         let is_alt = self.mode.contains(TermMode::ALT_SCREEN);
+        if self.graphics_has_placeholders && old_cols != num_cols {
+            let primary = if is_alt { &mut self.inactive_grid } else { &mut self.grid };
+            graphics_placeholders::prepare_reflow(primary);
+        }
         self.grid.resize(!is_alt, num_lines, num_cols);
         self.inactive_grid.resize(is_alt, num_lines, num_cols);
 
@@ -726,6 +736,15 @@ impl<T> Term<T> {
         self.graphics_anchors.contains_key(&id) || self.inactive_graphics_anchors.contains_key(&id)
     }
 
+    /// Identity of the active screen and lifetime of each screen's graphics.
+    pub fn graphics_screen(&self) -> usize {
+        usize::from(self.mode.contains(TermMode::ALT_SCREEN))
+    }
+
+    pub fn graphics_screen_epochs(&self) -> [u64; 2] {
+        self.graphics_screen_epochs
+    }
+
     /// Queue a graphics reply in the same order as other terminal replies.
     pub fn graphics_reply(&self, reply: String)
     where
@@ -755,6 +774,7 @@ impl<T> Term<T> {
 
         if !self.mode.contains(TermMode::ALT_SCREEN) {
             self.inactive_graphics_anchors.clear();
+            self.graphics_screen_epochs[1] = self.graphics_screen_epochs[1].wrapping_add(1);
         }
         mem::swap(&mut self.graphics_anchors, &mut self.inactive_graphics_anchors);
         mem::swap(&mut self.keyboard_mode_stack, &mut self.inactive_keyboard_mode_stack);
@@ -1112,6 +1132,9 @@ impl<T: EventListener> Handler for Term<T> {
     /// A character to be displayed.
     #[inline(never)]
     fn input(&mut self, c: char) {
+        if c == graphics_placeholders::PLACEHOLDER {
+            self.graphics_has_placeholders = true;
+        }
         // Number of cells the char will occupy.
         let width = match c.width() {
             Some(width) => width,
@@ -1939,6 +1962,8 @@ impl<T: EventListener> Handler for Term<T> {
     /// Reset all important fields in the term struct.
     #[inline]
     fn reset_state(&mut self) {
+        self.graphics_screen_epochs = self.graphics_screen_epochs.map(|epoch| epoch.wrapping_add(1));
+        self.graphics_has_placeholders = false;
         self.graphics_anchors.clear();
         self.inactive_graphics_anchors.clear();
         if self.mode.contains(TermMode::ALT_SCREEN) {

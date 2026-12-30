@@ -166,6 +166,12 @@ impl Cell {
         Arc::make_mut(extra).zerowidth.push(character);
     }
 
+    /// Replace combining marks without changing other cell attributes.
+    pub(super) fn replace_zerowidth(&mut self, marks: &[char]) {
+        let extra = self.extra.get_or_insert(Default::default());
+        Arc::make_mut(extra).zerowidth = marks.to_vec();
+    }
+
     /// Remove all wide char data from a cell.
     #[inline(never)]
     pub fn clear_wide(&mut self) {
