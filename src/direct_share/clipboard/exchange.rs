@@ -18,6 +18,10 @@ pub const MAX_PIXELS: usize = 16 * 1024 * 1024;
 pub const MAX_FILES: usize = 64 * 1024 * 1024;
 // File preparation and transfer can take longer than a control heartbeat.
 pub const TRANSFER_TIMEOUT: Duration = Duration::from_secs(120);
+// A viewer paste waits this long for unsupported content to be replaced by a
+// supported copy before cancelling. Browsers briefly publish proprietary and
+// then plain text on the same pasteboard change, which reads as unsupported.
+pub const SETTLE_GRACE: Duration = Duration::from_secs(3);
 
 #[derive(Clone)]
 pub struct Content {

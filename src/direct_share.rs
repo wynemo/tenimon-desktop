@@ -684,9 +684,14 @@ async fn connect(
                     }
                     _ = clipboard_tick.tick(), if pending_paste.is_some() => {
                         let started = pending_paste.unwrap();
+                        // A fresh session reports a cleared unsupported flag only after
+                        // it takes its first snapshot, so a paste issued right after
+                        // connecting must keep waiting instead of giving up at once.
                         let ready = clipboard.as_ref().is_some_and(|c| c.settled());
-                        let failed = clipboard.as_ref().is_none_or(|c| !c.healthy() || c.unsupported())
-                            || started.elapsed() >= clipboard::exchange::TRANSFER_TIMEOUT;
+                        let failed = clipboard.as_ref().is_none_or(|c| !c.running())
+                            || started.elapsed() >= clipboard::exchange::TRANSFER_TIMEOUT
+                            || (clipboard.as_ref().is_some_and(|c| c.unsupported())
+                                && started.elapsed() >= clipboard::exchange::SETTLE_GRACE);
                         if ready {
                             let bytes: &[u8] = if remote_mac { b"\x1b[?9005;118;8u" } else { b"\x16" };
                             timeout(IO_TIMEOUT, async {
@@ -712,6 +717,7 @@ async fn connect(
                                 let _ = status.try_send("Syncing clipboard before paste…".into());
                             } else {
                                 let _ = status.try_send("Clipboard unavailable: enable control on the host and reconnect".into());
+                                pending_paste = None;
                             }
                             continue;
                         }

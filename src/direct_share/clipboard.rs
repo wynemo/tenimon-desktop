@@ -91,13 +91,14 @@ impl Running {
     }
 
     pub fn request_paste(&self) {
-        let unsupported = self.progress.unsupported.swap(false, Ordering::AcqRel);
-        if !self.progress.synced.load(Ordering::Acquire) || unsupported {
-            self.progress
-                .settled_version
-                .store(u64::MAX, Ordering::Release);
-            self.progress.requested.store(true, Ordering::Release);
-        }
+        // Always ask the exchange for a fresh snapshot. A session that has not
+        // taken one yet is not synced, so gating on synced would leave the wait
+        // without a pending request until the next timer tick.
+        self.progress.unsupported.store(false, Ordering::Release);
+        self.progress
+            .settled_version
+            .store(u64::MAX, Ordering::Release);
+        self.progress.requested.store(true, Ordering::Release);
     }
     pub fn settled(&self) -> bool {
         self.progress.healthy.load(Ordering::Acquire)
@@ -108,6 +109,10 @@ impl Running {
     }
     pub fn healthy(&self) -> bool {
         self.progress.healthy.load(Ordering::Acquire)
+    }
+    /// True while the exchange task is still alive, even before it settles.
+    pub fn running(&self) -> bool {
+        !self.task.is_finished()
     }
     pub fn unsupported(&self) -> bool {
         self.progress.unsupported.load(Ordering::Acquire)
