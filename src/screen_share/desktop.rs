@@ -1,5 +1,6 @@
 use super::{
     ImageCodec, Options,
+    frame_ack::FrameAckWindow,
     graphics::*,
     input::{Decoder, Event},
 };
@@ -262,9 +263,8 @@ pub(super) fn stream(
     let mut fps_limit = options.share_fps;
     let mut stream_width = options.share_width;
     let mut minimum_quality = 0;
-    let mut frame_sequence = 0usize;
+    let mut frame_acks = FrameAckWindow::default();
     let mut acknowledged_frame = 0usize;
-    let mut acknowledgment_baseline = 0usize;
     let mut acknowledge_pictures = false;
     let started = Instant::now();
     let mut last_change = started;
@@ -336,7 +336,7 @@ pub(super) fn stream(
                 Event::FrameAcknowledged(sequence) => acknowledged_frame = acknowledged_frame.max(sequence),
                 Event::StreamQuality([width, rate, quantization, acknowledgments]) => {
                     acknowledge_pictures = acknowledgments != 0;
-                    acknowledgment_baseline = frame_sequence;
+                    frame_acks.reset_baseline();
                     stream_width = if width == 0 { options.share_width } else if options.share_width == 0 { width as u32 } else { (width as u32).min(options.share_width) };
                     fps_limit = if rate == 0 { options.share_fps } else { (rate as u32).min(options.share_fps) };
                     fps = fps_limit;
@@ -366,7 +366,7 @@ pub(super) fn stream(
         if (resized || Instant::now() >= next_frame)
             && (canvas.is_some() || started.elapsed() >= Duration::from_millis(300))
         {
-            if acknowledge_pictures && frame_sequence.saturating_sub(acknowledged_frame.max(acknowledgment_baseline)) >= 2 {
+            if acknowledge_pictures && frame_acks.blocked(acknowledged_frame) {
                 ack_blocked_since.get_or_insert_with(Instant::now);
                 std::thread::sleep(Duration::from_millis(4));
                 continue;
@@ -427,8 +427,7 @@ pub(super) fn stream(
             // A cache-only frame carries no upload for the viewer to apply, so
             // its acknowledgment would never arrive and the next frame would
             // stay blocked on the acknowledgment window.
-            if acknowledge_pictures && renderer.uploaded {
-                frame_sequence = frame_sequence.wrapping_add(1);
+            if let Some(frame_sequence) = frame_acks.record_update(acknowledge_pictures && renderer.uploaded) {
                 output.blocking_send(format!("\x1b]777;yiterm;frame={frame_sequence}\x1b\\").into_bytes())
                     .map_err(|_| io::Error::from(io::ErrorKind::BrokenPipe))?;
             }

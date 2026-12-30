@@ -1,6 +1,8 @@
 //! Screen capture and Kitty graphics encoding.
 use anyhow::{Result, bail};
 use clap::Args;
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+mod frame_ack;
 #[cfg(any(target_os = "linux", windows))]
 mod desktop;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
@@ -688,8 +690,7 @@ mod macos {
         let mut scale_div = 1;
         let mut applied_width = 0;
         let mut applied_quality = None;
-        let mut frame_sequence = 0usize;
-        let mut acknowledgment_baseline = 0usize;
+        let mut frame_acks = frame_ack::FrameAckWindow::default();
         // Picture updates actually written, including cache-only replays, so
         // the reported rate is not limited to frames that carry uploads.
         let mut sent_frames = 0usize;
@@ -716,7 +717,7 @@ mod macos {
                 let fps_limit = if requested_fps == 0 { o.share_fps } else { (requested_fps as u32).min(o.share_fps) };
                 if applied_quality != input.stream_quality {
                     applied_quality = input.stream_quality;
-                    acknowledgment_baseline = frame_sequence;
+                    frame_acks.reset_baseline();
                     fps = fps_limit;
                     quality = if o.share_quality.as_deref() == Some("lossless") { 0 }
                         else if requested_quality == 0 { fixed.unwrap_or(0) } else { requested_quality };
@@ -789,7 +790,7 @@ mod macos {
                 {
                     continue;
                 }
-                if acknowledgments != 0 && frame_sequence.saturating_sub(input.acknowledged_frame.max(acknowledgment_baseline)) >= 2 {
+                if acknowledgments != 0 && frame_acks.blocked(input.acknowledged_frame) {
                     ack_blocked_since.get_or_insert_with(Instant::now);
                     continue; // Keep native capture's latest slot fresh; do not queue more old pictures.
                 }
@@ -967,8 +968,7 @@ mod macos {
                 // its acknowledgment would never arrive and the next frame would
                 // stay blocked on the acknowledgment window.
                 sent_frames = sent_frames.wrapping_add(1);
-                if uploaded {
-                    frame_sequence = frame_sequence.wrapping_add(1);
+                if let Some(frame_sequence) = frame_acks.record_update(uploaded) {
                     if acknowledgments != 0 { write!(out, "\x1b]777;yiterm;frame={frame_sequence}\x1b\\")?; }
                 }
                 out.flush()?;
@@ -1018,7 +1018,7 @@ mod macos {
                         total_image_bytes=total_bytes, total_tiles,
                         last_dirty_tiles=tiles.len(), reset, layout_changed, fps, sent_fps, image_kib_per_second,
                         encode_write_ms=elapsed.as_millis() as u64,
-                        unacknowledged=frame_sequence.saturating_sub(input.acknowledged_frame.max(acknowledgment_baseline)),
+                        unacknowledged=frame_acks.outstanding(input.acknowledged_frame),
                         "Screen stream image counters");
                     if o.share_stats { eprintln!(
                         "share: base64_bytes={total_bytes} tiles={total_tiles} encode_write_ms={} fps={fps} quality={quality} scale_div={scale_div} frame_bytes={} latest_queue<=1",

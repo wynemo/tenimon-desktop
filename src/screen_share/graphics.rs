@@ -523,3 +523,47 @@ pub(super) fn send(out: &mut impl Write, image: Encoded) -> Result<usize> {
     place(out, &t)?;
     Ok(image.data.len())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use super::super::frame_ack::FrameAckWindow;
+
+    fn solid_tile(value: u8) -> Tile {
+        let mut tile = tile_layout(1, 0, 0, (1, 1), (8, 8), (0, 0), (8, 8), true);
+        tile.rgb = vec![value; 8 * 8 * 3];
+        tile
+    }
+
+    #[test]
+    fn consecutive_cache_replays_do_not_stall_next_upload() -> Result<()> {
+        let mut replay = ReplaySender::new();
+        let mut wire = Vec::new();
+        replay.configure(&mut wire, true)?;
+        let mut window = FrameAckWindow::default();
+        let mut acknowledged = 0;
+        // A, B (fresh uploads and ACKs), A, B (only replay), C (fresh upload).
+        for (value, replay_expected, sequence) in [
+            (10, false, Some(1)),
+            (20, false, Some(2)),
+            (10, true, None),
+            (20, true, None),
+            (30, false, Some(3)),
+        ] {
+            assert!(!window.blocked(acknowledged), "blocked before sending {value}");
+            wire.clear();
+            let sent = replay.send(&mut wire, encode(solid_tile(value), 0, ImageCodec::Rgb)?, 0)?;
+            assert_eq!(sent.bytes == 0, replay_expected);
+            assert_eq!(wire.windows(4).any(|chunk| chunk == b"a=r,"), replay_expected);
+            assert_eq!(wire.windows(4).any(|chunk| chunk == b"a=t,"), !replay_expected);
+            assert_eq!(window.record_update(sent.bytes > 0), sequence);
+            if let Some(sequence) = sequence {
+                acknowledged = sequence;
+            }
+            assert_eq!(window.outstanding(acknowledged), 0);
+        }
+        assert_eq!(replay.hits, 2);
+        assert_eq!(acknowledged, 3);
+        Ok(())
+    }
+}
