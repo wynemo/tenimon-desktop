@@ -2069,10 +2069,10 @@ fn paint_box_drawing(text: &str, rect: Rect, color: Rgba, window: &mut Window) -
     true
 }
 
-fn paint_graphics(pane: &TerminalSession, rect: Rect, above_text: bool, window: &mut Window) {
+fn paint_graphics(draws: &[kitty::Draw<'_>], rect: Rect, above_text: bool, window: &mut Window) {
     let scale = f64::from(window.scale_factor());
     let snap = |edge: f64, origin: Pixels| ((f64::from(f32::from(origin)) + edge) * scale).round();
-    for draw in pane.graphics.draws(&pane.term) {
+    for draw in draws {
         if (draw.z >= 0) != above_text {
             continue;
         }
@@ -2148,15 +2148,16 @@ fn paint_terminal(
             ));
         }
     }
-    paint_graphics(pane, rect, false, window);
+    let graphics = pane.graphics.draws(&pane.term);
+    paint_graphics(&graphics, rect, false, window);
     for indexed in &cells {
         let row = indexed.point.line.0 + offset as i32;
         if row < 0 {
             continue;
         }
         let flags = indexed.cell.flags;
-        if flags
-            .intersects(Flags::HIDDEN | Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+        if indexed.cell.c == alacritty_terminal::term::graphics_placeholders::PLACEHOLDER
+            || flags.intersects(Flags::HIDDEN | Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
         {
             continue;
         }
@@ -2209,7 +2210,7 @@ fn paint_terminal(
             ));
         }
     }
-    paint_graphics(pane, rect, true, window);
+    paint_graphics(&graphics, rect, true, window);
     tracing::trace!(target: "tenimon::cursor",
         session_id = %pane.log_id, source = "gpui_renderer",
         focused, display_offset = offset,
@@ -2256,7 +2257,8 @@ fn paint_terminal(
             window.paint_quad(fill(bounds, theme.cursor()));
             if pane.cursor_settings.shape == CursorShape::Block {
                 let text = terminal_cell_text(&pane.term.grid()[cursor]);
-                if !paint_status_circle(&text, bounds, theme.background(), window)
+                if !text.is_empty()
+                    && !paint_status_circle(&text, bounds, theme.background(), window)
                     && !paint_box_drawing(&text, bounds, theme.background(), window)
                 {
                     window.with_content_mask(Some(ContentMask { bounds }), |window| {

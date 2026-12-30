@@ -2034,6 +2034,9 @@ fn run(args: Args, logging: &logging::Logging) -> Result<()> {
 }
 // GPUI shapes complete cell contents, including combining and joining sequences.
 fn terminal_cell_text(cell: &alacritty_terminal::term::cell::Cell) -> String {
+    if cell.c == alacritty_terminal::term::graphics_placeholders::PLACEHOLDER {
+        return String::new();
+    }
     std::iter::once(cell.c)
         .chain(cell.zerowidth().into_iter().flatten().copied())
         .filter(|ch| {
