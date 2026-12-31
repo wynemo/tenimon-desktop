@@ -7,6 +7,8 @@ mod viewer;
 mod pairing;
 mod virtual_screen;
 mod connection_info;
+#[cfg(unix)]
+mod rex_picker;
 
 use super::*;
 #[cfg(windows)]
@@ -890,6 +892,8 @@ impl TerminalUi {
         }
         let started = Instant::now();
         let mut changed = self.app.updater.poll();
+        #[cfg(unix)]
+        { changed |= self.app.poll_rex(); }
         if self
             .share_host
             .as_ref()
@@ -1062,6 +1066,7 @@ impl TerminalUi {
             || self.app.connection_info.is_some()
             || self.app.rename_tab.is_some()
             || self.app.share_address.is_some()
+            || self.app.rex_picker_open()
             || self.menu.is_some()
             || self.viewer_open()
     }
@@ -1327,6 +1332,8 @@ impl TerminalUi {
                 self.app.connection_info = None;
                 self.app.rename_tab = None;
                 self.app.share_address = None;
+                #[cfg(unix)]
+                { self.app.rex_picker = None; }
                 self.menu = None;
                 self.focus.focus(window, cx);
                 cx.notify();
@@ -1484,8 +1491,12 @@ impl TerminalUi {
                 }) {
                     pane.status = format!("PTY resize failed: {error}");
                 }
-                pane.size = Size { cols, rows };
-                pane.term.resize(pane.size);
+                // Rex resize metadata is ordered with live output. Do not
+                // optimistically reflow the authoritative mirrored grid.
+                if !pane.is_rex() {
+                    pane.size = Size { cols, rows };
+                    pane.term.resize(pane.size);
+                }
             }
         }
     }
@@ -1575,7 +1586,7 @@ impl TerminalUi {
         if report {
             if let Some(button) = button
                 && let Some(bytes) = mouse_bytes(
-                    pane.mouse_modes.protocol(*pane.term.mode()),
+                    pane.mouse_protocol(),
                     pane.graphics.pixel_scale(),
                     geo.terminal,
                     cell,
@@ -1670,7 +1681,7 @@ impl TerminalUi {
             {
                 let button = event.pressed_button.and_then(button_code).unwrap_or(3) + 32;
                 if let Some(bytes) = mouse_bytes(
-                    pane.mouse_modes.protocol(mode),
+                    pane.mouse_protocol(),
                     pane.graphics.pixel_scale(),
                     geo.terminal,
                     cell,
@@ -1708,7 +1719,7 @@ impl TerminalUi {
             && pane.term.grid().display_offset() == 0
             && let Some(button) = pane.mouse_button.take()
             && let Some(bytes) = mouse_bytes(
-                pane.mouse_modes.protocol(*pane.term.mode()),
+                pane.mouse_protocol(),
                 pane.graphics.pixel_scale(),
                 geo.terminal,
                 cell,
@@ -1744,7 +1755,7 @@ impl TerminalUi {
         {
             for _ in 0..steps.unsigned_abs().min(128) {
                 if let Some(bytes) = mouse_bytes(
-                    pane.mouse_modes.protocol(*pane.term.mode()),
+                    pane.mouse_protocol(),
                     pane.graphics.pixel_scale(),
                     geo.terminal,
                     cell,
@@ -2586,6 +2597,11 @@ impl Render for TerminalUi {
                     this.menu = None;
                 }))
             });
+        #[cfg(unix)]
+        let menu = menu.child(self.menu_button("rex-local", "Rex", cx, |this,_,_| {
+            this.app.begin_rex();
+            this.menu = None;
+        }));
         let sidebar_visible = self.app.files_settings.visible;
         let menu = menu.child(div().flex_1());
         let menu = if let Some(host) = &self.share_host {
@@ -3543,6 +3559,10 @@ impl Render for TerminalUi {
         }
         if self.app.connection_info.is_some() {
             root = root.child(self.connection_info_panel(window, cx));
+        }
+        #[cfg(unix)]
+        if self.app.rex_picker_open() {
+            root = root.child(self.rex_panel(window,cx));
         }
         if self.app.share_address.is_some() {
             let hosting = self.share_host_dialog;
