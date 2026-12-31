@@ -12,6 +12,30 @@ Rust 原生终端，Windows / macOS 使用 GPUI 0.3.0，Linux 保留原有 egui 
 
 发布产物使用 `tenimon` 名称：主程序为 `tenimon` / `tenimon.exe`，macOS 应用为 `tenimon.app`，共享辅助程序为 `tenimon-tailcat` / `tenimon-tailcat.exe`，压缩包前缀为 `tenimon-<版本>-<平台>`。仓库为 `wynemo/tenimon-desktop`。内部 Rust crate、配置目录、日志标识和环境变量统一使用 `tenimon` / `TENIMON_*`；屏幕共享协议名称和控制序列保留原标识，二维码使用 `tenimon://tenimon/connect`，不再接受旧链接。
 
+### 本地 Rex 会话（第一阶段）
+
+macOS / Linux 可通过顶部 **Rex** 按钮连接已经运行的本机 Rex Server。在列表中选择
+session / tab / terminal block 后，Tenimon 打开原生终端标签；关闭标签只解除连接，
+不会结束 Rex 中的程序。连接选择优先使用明确路径，其次使用 `REX_SERVER`，最后探测
+本机标准 Unix socket 路径；探测到多个可用服务器时要求明确选择。
+
+```sh
+tenimon --rex
+tenimon --rex-socket '/path/to/server.sock'
+```
+
+控制与终端数据分别通过 Unix socket 上的 WebSocket 连接，协商 API revision 10–11。
+初始 Ghostty GHOSTSNP v1 快照校验记录 CRC32C 后导入 alacritty_terminal 的单元格、主/
+备用屏幕、光标、常用模式及有限滚动历史；后续 VT 与 Rex resize 元数据按数据流顺序处理，
+本地不提前 reflow，不重复响应服务端已处理的终端查询。交互时取得 block 所有权，输入和
+窗口尺寸操作串行发送；鼠标与粘贴使用 Rex block events。浏览不取得所有权。连接中断后
+保留最后画面及错误状态，不自动重放输入；重新打开 Rex 列表可再次连接。
+
+当前首版仅本地 Unix socket，不依赖 rex-attach 可执行文件或新的原生 Ghostty/Zig 构建。
+初始快照中的既有 Kitty 图像、动画和部分不被 alacritty_terminal 支持的 Ghostty 专用状态
+暂不导入（后续普通 VT/Kitty 输出仍走原有解析路径）；远程 TCP、自动重连与同步主题
+属于后续功能。请优先用正常文本会话进行首次验收。
+
 ### 项目图标
 
 项目图标采用银色门框、霓虹蓝终端和白色提示符的像素风设计，门框外部为透明背景。资源位于 `assets/icons/`：`tenimon.svg` 为 48×48 设计网格的矢量原稿（标称尺寸 1024×1024，使用 `crispEdges` 保留像素边缘），`tenimon.png` 为 1024×1024 渲染图，`tenimon.ico` 包含 Windows 常用的 16、32、48、64、128、256 像素尺寸，`tenimon.icns` 包含 macOS 的标准及 Retina 尺寸。Windows 构建通过 `build.rs` 将 ICO 嵌入可执行文件的图标资源 ID 1，GPUI 使用同一资源作为窗口和任务栏图标。Linux 将 PNG 内嵌为窗口图标（Wayland 桌面是否显示取决于合成器）。macOS 发布包额外包含 `tenimon.app`，其 `Info.plist` 引用 ICNS，Finder 和 Dock 使用该图标；应用标识为 `io.github.wynemo.tenimon`，升级后 macOS 可能需要为新应用重新授予屏幕录制和辅助功能权限；打包时进行 ad-hoc 签名并验证，未进行 Apple 公证。解压后可双击应用或将其拖入“应用程序”。保留包根目录的 `tenimon` 供命令行及现有自动更新流程使用；`.app` 内运行时暂不支持自动更新，需要下载新版替换应用。

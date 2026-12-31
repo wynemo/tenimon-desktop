@@ -259,8 +259,10 @@ impl TerminalSession {
                 tracing::warn!(%error, "PTY resize failed");
                 self.status = error.to_string();
             }
-            self.term.resize(size);
-            self.size = size;
+            if !self.is_rex() {
+                self.term.resize(size);
+                self.size = size;
+            }
         }
         if self.screen_input_active()
             && !popup_blocks_input
@@ -277,7 +279,7 @@ impl TerminalSession {
         } else {
             0.0
         };
-        let mouse_protocol = self.mouse_modes.protocol(*self.term.mode());
+        let mouse_protocol = self.mouse_protocol();
         let mouse_mode = mouse_protocol.mode;
         let report_mouse = mouse_mode.intersects(TermMode::MOUSE_MODE)
             && !ctx.input(|i| i.modifiers.shift)
@@ -930,6 +932,8 @@ impl eframe::App for TerminalApp {
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.updater.poll();
+        #[cfg(unix)]
+        { self.poll_rex(); }
         if matches!(self.updater.state, tenimon::update::State::Restarting) {
             for tab in &mut self.tabs {
                 for pane in &mut tab.panes {
@@ -954,6 +958,7 @@ impl eframe::App for TerminalApp {
             && self.rename_tab.is_none()
             && self.connection_info.is_none()
             && self.share_address.is_none()
+            && !self.rex_picker_open()
             && !self.files_focused
         {
             reserve_terminal_keyboard(ctx);
@@ -976,6 +981,7 @@ impl eframe::App for TerminalApp {
                 && !self.settings_open
                 && !self.files_focused
                 && self.share_address.is_none()
+            && !self.rex_picker_open()
                 && self.connection_info.is_none(),
         );
         self.poll_files(true);
@@ -1003,6 +1009,7 @@ impl eframe::App for TerminalApp {
             && self.rename_tab.is_none()
             && self.connection_info.is_none()
             && self.share_address.is_none()
+            && !self.rex_picker_open()
         {
             let split = ctx.input_mut(|input| {
                 let modifiers = egui::Modifiers::CTRL | egui::Modifiers::SHIFT;
@@ -1040,6 +1047,8 @@ impl eframe::App for TerminalApp {
         let mut share_started = false;
         egui::TopBottomPanel::top("menu").show(ctx, |ui| {
             egui::MenuBar::new().ui(ui, |ui| {
+                #[cfg(unix)]
+                if ui.button("Rex").clicked() { self.begin_rex(); }
                 if ui.button(tr("Settings")).clicked() {
                     self.settings_open = true;
                     ctx.data_mut(|data| {
@@ -1382,7 +1391,37 @@ impl eframe::App for TerminalApp {
                 self.about_open = false;
             }
         }
-        let modal_open = self.rename_tab.is_some() || self.share_address.is_some() || self.connection_info.is_some();
+        #[cfg(unix)]
+        if let Some(picker) = &self.rex_picker {
+            let mut selected = None;
+            let mut refresh = false;
+            let mut close = false;
+            let modal = egui::Modal::new(egui::Id::new("rex-picker")).show(ctx, |ui| {
+                ui.heading("Connect to local Rex");
+                ui.label("Session / Tab / Block");
+                match &picker.result {
+                    None => { ui.label("Discovering Rex sessions…"); }
+                    Some(Err(error)) => { ui.colored_label(self.theme.palette(1),error); }
+                    Some(Ok(choices)) => {
+                        ui.label(choices.socket.display().to_string());
+                        egui::ScrollArea::vertical().max_height(400.).show(ui, |ui| {
+                            if choices.targets.is_empty() {ui.label("No terminal blocks found.");}
+                            for target in &choices.targets {
+                                if ui.button(&target.label).clicked() { selected=Some(target.clone()); }
+                            }
+                        });
+                    }
+                }
+                ui.horizontal(|ui| {
+                    refresh=ui.button("Refresh").clicked();
+                    close=ui.button(tr("Close")).clicked();
+                });
+            });
+            if let Some(target) = selected { self.connect_rex(target); }
+            else if refresh { self.begin_rex(); }
+            else if close || modal.should_close() { self.rex_picker=None; }
+        }
+        let modal_open = self.rename_tab.is_some() || self.share_address.is_some() || self.connection_info.is_some() || self.rex_picker_open();
         let mut select_share = None;
         let mut new_share = false;
         let mut save_share = false;

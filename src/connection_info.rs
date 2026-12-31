@@ -100,6 +100,8 @@ impl TerminalSession {
                 client.title.clone(),
                 if client.address.starts_with("paired:") { "Tailcat + TLS" } else if client.proxy.address.trim().is_empty() { "TLS" } else { "SOCKS5 + TLS" },
             ),
+            #[cfg(unix)]
+            TerminalTransport::Rex(client) => ("Rex", format!("{} ({})", client.title, client.socket.display()), "Unix socket"),
             TerminalTransport::Pty { .. } => (
                 if info.remote.is_some() && info.kind == "Local shell" { "SSH" } else { tr(info.kind) },
                 info.remote.as_ref().unwrap_or(&info.target).clone(),

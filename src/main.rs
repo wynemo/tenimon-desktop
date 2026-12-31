@@ -4,6 +4,8 @@ mod connection_info;
 mod files;
 mod git;
 mod kitty;
+#[cfg(unix)]
+mod rex;
 mod program_status;
 mod i18n;
 use i18n::{language, set_language, tr};
@@ -91,6 +93,14 @@ struct Args {
     /// Connect using the bundled native Mosh client (Windows only).
     #[arg(long, conflicts_with_all = ["ssh", "shell"])]
     mosh: Option<String>,
+    /// Open the native local Rex session picker (Unix).
+    #[cfg(unix)]
+    #[arg(long, conflicts_with_all = ["ssh", "mosh", "share_connect", "shell"])]
+    rex: bool,
+    /// Explicit Rex Unix socket (otherwise REX_SERVER / local discovery).
+    #[cfg(unix)]
+    #[arg(long)]
+    rex_socket: Option<String>,
     /// Configuration TOML file.
     #[arg(long)]
     config: Option<std::path::PathBuf>,
@@ -140,6 +150,8 @@ struct PasteResult {
 struct TerminalOutput {
     bytes: Vec<u8>,
     directory: Option<Option<std::path::PathBuf>>,
+    #[cfg(unix)]
+    rex: Option<rex::Output>,
 }
 struct TerminalSession {
     #[cfg(unix)]
@@ -190,11 +202,15 @@ enum TerminalTransport {
         child: Box<dyn portable_pty::Child + Send + Sync>,
     },
     Direct(direct_share::Client),
+    #[cfg(unix)]
+    Rex(rex::Client),
 }
 
 enum TerminalReader {
     Pty(Box<dyn Read + Send>),
     Direct(tokio::sync::mpsc::Receiver<Vec<u8>>),
+    #[cfg(unix)]
+    Rex(tokio::sync::mpsc::Receiver<rex::Output>),
 }
 
 impl TerminalReader {
@@ -205,6 +221,8 @@ impl TerminalReader {
                 Ok((n > 0).then(|| buffer[..n].to_vec()))
             }
             Self::Direct(reader) => Ok(reader.blocking_recv()),
+            #[cfg(unix)]
+            Self::Rex(_) => unreachable!("Rex structured output has a separate reader"),
         }
     }
 }
@@ -215,6 +233,19 @@ impl TerminalSession {
         warning: Option<&str>,
         directory: Option<&std::path::Path>,
         shell_settings: &settings::ShellSettings,
+    ) -> Result<Self> {
+        #[cfg(unix)]
+        { Self::new_impl(args, warning, directory, shell_settings, None) }
+        #[cfg(not(unix))]
+        { Self::new_impl(args, warning, directory, shell_settings) }
+    }
+
+    fn new_impl(
+        args: &Args,
+        warning: Option<&str>,
+        directory: Option<&std::path::Path>,
+        shell_settings: &settings::ShellSettings,
+        #[cfg(unix)] rex_target: Option<rex::Target>,
     ) -> Result<Self> {
         let log_id = uuid::Uuid::new_v4();
         tracing::trace!(target: "tenimon::mouse",
@@ -247,7 +278,16 @@ impl TerminalSession {
         let mut shell_title = None;
         #[cfg(unix)]
         let mut session_shell = settings::default_shell();
-        let (transport, mut reader) = if let Some(address) = &args.share_connect {
+        #[cfg(unix)]
+        let rex_connection = rex_target.map(|target| {
+            let (client, reader) = rex::Client::start(target, initial_size);
+            (TerminalTransport::Rex(client), TerminalReader::Rex(reader))
+        });
+        #[cfg(not(unix))]
+        let rex_connection: Option<(TerminalTransport, TerminalReader)> = None;
+        let (transport, mut reader) = if let Some(connection) = rex_connection {
+            connection
+        } else if let Some(address) = &args.share_connect {
             let (client, reader) = direct_share::Client::start(
                 address.trim().to_owned(),
                 args.share_proxy.clone(),
@@ -318,6 +358,19 @@ impl TerminalSession {
         let repaint = Arc::new(Repaint::new());
         let output_repaint = repaint.clone();
         std::thread::spawn(move || {
+            #[cfg(unix)]
+            if let TerminalReader::Rex(ref mut input) = reader {
+                while let Some(event) = input.blocking_recv() {
+                    let output = match event {
+                        rex::Output::Bytes(bytes) => TerminalOutput { bytes, directory: None, rex: None },
+                        other => TerminalOutput { bytes: Vec::new(), directory: None, rex: Some(other) },
+                    };
+                    if tx.send(output).is_err() { break; }
+                    output_repaint.store(true, Ordering::Release);
+                    wake_ui();
+                }
+                return;
+            }
             let mut directories = shell_directory::Reports::new(directory_token);
             let mut buffer = [0; 16384];
             loop {
@@ -335,6 +388,8 @@ impl TerminalSession {
                         let output = TerminalOutput {
                             directory: directories.observe(&bytes),
                             bytes,
+                            #[cfg(unix)]
+                            rex: None,
                         };
                         if tx.send(output).is_err() {
                             break;
@@ -349,16 +404,24 @@ impl TerminalSession {
         let child_pid = match &transport {
             TerminalTransport::Pty { child, .. } => child.process_id(),
             TerminalTransport::Direct(_) => None,
+            #[cfg(unix)]
+            TerminalTransport::Rex(_) => None,
         };
         tracing::info!(session_id = %log_id, ?child_pid, "Terminal session started");
         let (tx, events) = mpsc::channel();
         let size = Size { cols: 80, rows: 24 };
         let mut config = Config::default();
         config.default_cursor_style.blinking = true;
+        #[cfg(unix)]
+        if matches!(&transport, TerminalTransport::Rex(_)) {
+            config.kitty_keyboard = true;
+        }
         let term = Term::new(config, &size, Listener(tx));
         let (paste_sender, paste_result) = mpsc::channel();
         let default_title = match &transport {
             TerminalTransport::Direct(client) => Some(client.title.clone()),
+            #[cfg(unix)]
+            TerminalTransport::Rex(client) => Some(client.title.clone()),
             _ => None,
         }
             .or_else(|| args.ssh.clone())
@@ -415,6 +478,8 @@ impl TerminalSession {
         let writer: &mut dyn Write = match &mut self.transport {
             TerminalTransport::Pty { writer, .. } => writer,
             TerminalTransport::Direct(client) => client,
+            #[cfg(unix)]
+            TerminalTransport::Rex(client) => client,
         };
         writer.write_all(bytes)?;
         writer.flush()?;
@@ -425,6 +490,8 @@ impl TerminalSession {
     fn resize_transport(&self, size: PtySize) -> Result<()> {
         match &self.transport {
             TerminalTransport::Pty { master, .. } => master.resize(size),
+            #[cfg(unix)]
+            TerminalTransport::Rex(client) => { client.resize(size); Ok(()) }
             TerminalTransport::Direct(client) => {
                 client.resize(size);
                 tracing::info!(
@@ -455,9 +522,27 @@ impl TerminalSession {
         matches!(self.transport, TerminalTransport::Direct(_))
     }
 
+    fn is_rex(&self) -> bool {
+        #[cfg(unix)]
+        { matches!(&self.transport, TerminalTransport::Rex(_)) }
+        #[cfg(not(unix))]
+        { false }
+    }
+    fn mouse_protocol(&self) -> mouse::Protocol {
+        let mut protocol = self.mouse_modes.protocol(*self.term.mode());
+        if self.is_rex() {
+            // Rex encodes semantic events using the server's real modes. Use
+            // SGR cells as our local event representation (not wire bytes).
+            protocol.mode.insert(TermMode::SGR_MOUSE);
+            protocol.urxvt = false;
+            protocol.pixel = false;
+        }
+        protocol
+    }
+
     fn screen_input_active(&self) -> bool {
         self.is_direct_share()
-            || (self.mouse_modes.protocol(*self.term.mode()).pixel
+            || (self.mouse_protocol().pixel
                 && self.term.mode().intersects(TermMode::MOUSE_MODE))
     }
 
@@ -471,6 +556,8 @@ impl TerminalSession {
         match &self.transport {
             TerminalTransport::Pty { child, .. } => child.process_id(),
             TerminalTransport::Direct(_) => None,
+            #[cfg(unix)]
+            TerminalTransport::Rex(_) => None,
         }
     }
 
@@ -480,6 +567,8 @@ impl TerminalSession {
                 let _ = child.kill();
             }
             TerminalTransport::Direct(client) => client.close(),
+            #[cfg(unix)]
+            TerminalTransport::Rex(client) => client.close(),
         }
     }
 
@@ -491,7 +580,7 @@ impl TerminalSession {
             }
             (None, None)
         });
-        if queries > 0 {
+        if queries > 0 && !self.is_rex() {
             self.write(program_status::REPLY.repeat(queries).as_bytes());
         }
     }
@@ -550,6 +639,11 @@ impl TerminalSession {
 
     fn write_mouse(&mut self, report: &[u8]) {
         #[cfg(unix)]
+        if let TerminalTransport::Rex(client) = &self.transport {
+            if let Err(error) = client.mouse(report) { self.status = error.to_string(); }
+            return;
+        }
+        #[cfg(unix)]
         {
             self.check_mouse_group();
             if !self.term.mode().intersects(TermMode::MOUSE_MODE) {
@@ -586,6 +680,7 @@ impl TerminalSession {
         self.status = "Reading clipboard / uploading image…".into();
         let tx = self.paste_sender.clone();
         let root = self.process_id();
+        let local_rex = self.is_rex();
         let group = self.foreground_group();
         let scp = self.integration.real_scp.clone();
         let ssh_context = self.integration.detection_context();
@@ -611,6 +706,13 @@ impl TerminalSession {
                         }
                     }
                 };
+                if root.is_none() && local_rex {
+                    return Ok(PasteResult {
+                        text: paste::quote_posix(&path.to_string_lossy()),
+                        target: None,
+                        image_group: None,
+                    });
+                }
                 let root = root.context("Shell process is unavailable")?;
                 let detected = ssh::detect(root, group, &ssh_context)?;
                 let (text, target) = if let Some(detected) = detected {
@@ -644,6 +746,7 @@ impl TerminalSession {
             match &self.transport {
                 TerminalTransport::Pty { master, .. } => master.process_group_leader(),
                 TerminalTransport::Direct(_) => None,
+                TerminalTransport::Rex(_) => None,
             }
         }
         #[cfg(not(unix))]
@@ -652,6 +755,12 @@ impl TerminalSession {
         }
     }
     fn paste_text(&mut self, text: &str) {
+        #[cfg(unix)]
+        if let TerminalTransport::Rex(client) = &self.transport {
+            self.programs.seen();
+            if let Err(error) = client.paste(text) { self.status = error.to_string(); }
+            return;
+        }
         if self.term.mode().contains(TermMode::BRACKETED_PASTE) {
             let safe = text.replace('\x1b', "");
             self.write_user(format!("\x1b[200~{safe}\x1b[201~").as_bytes());
@@ -780,6 +889,42 @@ impl TerminalSession {
             let Ok(output) = self.output.try_recv() else {
                 break;
             };
+            #[cfg(unix)]
+            if let Some(event) = output.rex {
+                match event {
+                    rex::Output::Snapshot(mut snapshot) => {
+                        self.size = snapshot.size;
+                        self.parser = Processor::new();
+                        self.mouse_modes = mouse::MouseModes::default();
+                        let modes = snapshot.restore(&mut self.term, &mut self.parser);
+                        self.mouse_modes.observe(&modes);
+                        let title: String = snapshot.title.chars().filter(|c| !c.is_control()).take(160).collect();
+                        if !title.is_empty() { self.title = title; }
+                        let cwd = url::Url::parse(&snapshot.cwd).ok().and_then(|url|url.to_file_path().ok())
+                            .or_else(|| {
+                                let path = std::path::PathBuf::from(&snapshot.cwd);
+                                path.is_absolute().then_some(path)
+                            });
+                        self.reported_directory = Some(cwd);
+                        self.status = if snapshot.skipped_images {
+                            "Rex attached (existing snapshot images are not imported)".into()
+                        } else { "Rex attached".into() };
+                        self.mouse_modes.observe(&snapshot.continuation);
+                        self.graphics.feed(&snapshot.continuation);
+                        self.graphics.advance(&mut self.parser, &mut self.term);
+                    }
+                    rex::Output::Resize(size) => {
+                        self.size = Size { cols: size.cols as usize, rows: size.rows as usize };
+                        self.term.resize(self.size);
+                    }
+                    rex::Output::Status(status) => self.status = status,
+                    rex::Output::Bytes(_) => unreachable!(),
+                }
+                self.output_revision = self.output_revision.wrapping_add(1);
+                self.repaint.store(true, Ordering::Release);
+                wake_ui();
+                continue;
+            }
             if let Some(directory) = output.directory {
                 self.reported_directory = Some(directory);
             }
@@ -943,6 +1088,11 @@ impl TerminalSession {
                 }
                 _ => continue,
             };
+            if self.is_rex() {
+                // Rex itself is the authoritative emulator and answers program
+                // queries. The local mirror must not echo duplicate responses.
+                continue;
+            }
             if direct_share {
                 // Keep terminal replies ordered while sharing a transport frame.
                 replies.push_str(&reply);
@@ -1191,6 +1341,8 @@ struct TerminalApp {
     settings_open: bool,
     rename_tab: Option<(u64, String)>,
     connection_info: Option<u64>,
+    #[cfg(unix)]
+    rex_picker: Option<rex::Picker>,
     share_address: Option<String>,
     share_recent: Vec<direct_share::ConnectionProfile>,
     share_selected: Option<String>,
@@ -1248,6 +1400,15 @@ impl TerminalApp {
     fn report_terminal_focus(&mut self, window_focused: bool) {
         for (tab_index, tab) in self.tabs.iter_mut().enumerate() {
             for (pane_index, pane) in tab.panes.iter_mut().enumerate() {
+                #[cfg(unix)]
+                if let TerminalTransport::Rex(client) = &pane.transport {
+                    let focused = window_focused && tab_index == self.active && pane_index == tab.active;
+                    // The server decides whether DEC focus reports are needed.
+                    if pane.reported_focus != Some(focused) && client.focus(focused).is_ok() {
+                        pane.reported_focus=Some(focused);
+                    }
+                    continue;
+                }
                 if !pane.term.mode().contains(TermMode::FOCUS_IN_OUT) {
                     pane.reported_focus = None;
                     continue;
@@ -1277,6 +1438,8 @@ impl TerminalApp {
         let cursor_settings = settings::load(&path)?;
         let updater = tenimon::update::Controller::default();
         let update_failed = matches!(updater.state, tenimon::update::State::Failed(_));
+        #[cfg(unix)]
+        let rex_picker = (args.rex || args.rex_socket.is_some()).then(|| rex::Picker::start(args.rex_socket.clone()));
         Ok(Self {
             #[cfg(target_os = "linux")]
             profile: profiling::Profile::new(),
@@ -1301,6 +1464,8 @@ impl TerminalApp {
             settings_open: false,
             rename_tab: None,
             connection_info: None,
+            #[cfg(unix)]
+            rex_picker,
             share_address: None,
             share_recent: Vec::new(),
             share_selected: None,
@@ -1453,6 +1618,38 @@ impl TerminalApp {
             directory,
             &self.shell_settings,
         )
+    }
+
+    fn rex_picker_open(&self) -> bool {
+        #[cfg(unix)]
+        { self.rex_picker.is_some() }
+        #[cfg(not(unix))]
+        { false }
+    }
+    #[cfg(unix)]
+    fn begin_rex(&mut self) { self.rex_picker = Some(rex::Picker::start(self.args.rex_socket.clone())); }
+    #[cfg(unix)]
+    fn poll_rex(&mut self) -> bool { self.rex_picker.as_mut().is_some_and(|p| p.poll()) }
+    #[cfg(unix)]
+    fn connect_rex(&mut self, target: rex::Target) {
+        let mut args = self.args.clone();
+        args.ssh = None;
+        args.mosh = None;
+        args.share_connect = None;
+        args.shell = None;
+        match TerminalSession::new_impl(&args, None, None, &self.shell_settings, Some(target)) {
+            Ok(mut session) => {
+                session.status = "Connecting to Rex…".into();
+                let workspace = self.tabs.get(self.active).map_or(1, |tab| tab.workspace);
+                let mut tab = TerminalTab::new(session);
+                tab.workspace = workspace;
+                self.tabs.push(tab);
+                self.select(self.tabs.len() - 1);
+                self.rex_picker = None;
+                self.error = None;
+            }
+            Err(error) => self.error = Some(format!("Cannot open Rex: {error:#}")),
+        }
     }
 
     fn begin_connect_share(&mut self) {
