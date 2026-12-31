@@ -296,9 +296,52 @@ async fn next_json(ws: &mut Socket) -> Result<Value> {
         }
     }
 }
+// Ownership is independent of transport health: an attached non-owner still
+// receives terminal data and can send input, but the owner determines the grid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SizeControl {
+    Unknown,
+    Here,
+    Elsewhere,
+    Unowned,
+}
+impl SizeControl {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Unknown => "Size control unknown",
+            Self::Here => "Size control here",
+            Self::Elsewhere => "Size controlled by another client",
+            Self::Unowned => "Size unowned",
+        }
+    }
+}
+struct Ownership {
+    session: String,
+    block: String,
+    client_id: Option<String>,
+    state: SizeControl,
+    seq: u64,
+}
+impl Ownership {
+    fn update(&mut self, owner: &Value, seq: Option<u64>) {
+        if seq.is_some_and(|seq| seq < self.seq) {
+            return;
+        }
+        if let Some(seq) = seq {
+            self.seq = seq;
+        }
+        self.state = match (owner.as_str(), self.client_id.as_deref()) {
+            (Some(owner), Some(client)) if owner == client => SizeControl::Here,
+            (Some(_), Some(_)) => SizeControl::Elsewhere,
+            (None, _) if owner.is_null() => SizeControl::Unowned,
+            _ => SizeControl::Unknown,
+        };
+    }
+}
 struct Control {
     ws: Socket,
     sequence: u64,
+    ownership: Option<Ownership>,
 }
 impl Control {
     async fn connect(endpoint: &Endpoint) -> Result<Self> {
@@ -311,7 +354,32 @@ impl Control {
         if reply["type"] != "welcome" || !reply["api_revision"].as_u64().is_some_and(|r| (10..=11).contains(&r)) {
             return Err(Permanent("unsupported Rex API revision".into()).into());
         }
-        Ok(Self { ws, sequence: 0 })
+        Ok(Self { ws, sequence: 0, ownership: None })
+    }
+    fn track_ownership(&mut self, target: &Target, attached: &Value) {
+        self.ownership = Some(Ownership {
+            session: target.session.clone(),
+            block: target.block.clone(),
+            client_id: attached["client_id"].as_str().map(str::to_owned),
+            state: SizeControl::Unknown,
+            seq: 0,
+        });
+    }
+    fn size_control(&self) -> SizeControl {
+        self.ownership.as_ref().map_or(SizeControl::Unknown, |owner| owner.state)
+    }
+    fn observe_ownership(&mut self, value: &Value) {
+        let Some(owner) = &mut self.ownership else { return; };
+        let payload = &value["payload"];
+        let event = &payload["payload"]["event"];
+        if value["type"] == "event"
+            && payload["type"] == "session_event"
+            && payload["payload"]["session_id"] == owner.session
+            && event["type"] == "block_owner_changed"
+            && event["payload"]["block_id"] == owner.block
+        {
+            owner.update(&event["payload"]["owner"], value["seq"].as_u64());
+        }
     }
     async fn call(&mut self, method: &str, payload: Value) -> Result<Value> {
         self.sequence = self
@@ -333,8 +401,19 @@ impl Control {
                     if let Some(error) = value.get("error").filter(|v| !v.is_null()) {
                         return Err(RpcError { method: method.to_owned(), error: error.clone() }.into());
                     }
+                    // Claim replies carry the authoritative owner for each
+                    // requested block. Do not overwrite a newer event.
+                    if matches!(method, "session.own_block" | "session.list_blocks")
+                        && let Some(owner) = &mut self.ownership
+                        && let Some(block) = value["payload"]["blocks"].as_array().and_then(|blocks| {
+                            blocks.iter().find(|block| block["block_id"] == owner.block)
+                        })
+                    {
+                        owner.update(&block["owner"], value["seq"].as_u64());
+                    }
                     return Ok(value["payload"].clone());
                 }
+                self.observe_ownership(&value);
             }
         })
         .await
@@ -515,13 +594,22 @@ pub enum ConnectionStatus {
     Connecting,
     Restoring,
     Reconnecting { delay_secs: Option<u64>, reason: String },
-    Ready { generation: u64 },
+    Ready { generation: u64, size_control: SizeControl },
     Disconnected(String),
     Detached,
 }
 impl ConnectionStatus {
     pub fn connected(&self) -> bool {
         matches!(self, Self::Ready { .. })
+    }
+    pub fn size_control(&self) -> Option<SizeControl> {
+        match self {
+            Self::Ready { size_control, .. } => Some(*size_control),
+            _ => None,
+        }
+    }
+    pub fn needs_size_control(&self) -> bool {
+        self.size_control().is_some_and(|control| control != SizeControl::Here)
     }
     pub fn label(&self) -> &'static str {
         match self {
@@ -555,6 +643,7 @@ enum Command {
     Input(String),
     Event(Value),
     Motion(Value),
+    TakeSizeControl,
 }
 const MAX_COMMANDS: usize = 128;
 const MAX_BATCH_BYTES: usize = 32 * 1024;
@@ -684,7 +773,7 @@ impl Client {
     }
     pub fn connection_status(&self) -> ConnectionStatus {
         let state = self.health.lock().unwrap().clone();
-        if let ConnectionStatus::Ready { generation } = state {
+        if let ConnectionStatus::Ready { generation, .. } = state {
             // The input gate is open only after this generation has restored
             // its snapshot on the UI thread. Never report an obsolete Ready.
             match (self.commands.lock().unwrap().as_ref().map(|(id, _)| *id), self.ready_generation) {
@@ -707,6 +796,12 @@ impl Client {
         let (_, queue) = gate.as_ref().filter(|(generation, _)| self.ready_generation == Some(*generation))
             .ok_or_else(|| io::Error::other("Rex not ready: input not sent"))?;
         queue.push(cmd)
+    }
+    pub fn take_size_control(&self) -> io::Result<()> {
+        self.enqueue(Command::TakeSizeControl)
+    }
+    pub fn desired_size(&self) -> PtySize {
+        *self.desired.borrow()
     }
     pub fn resize(&self, size: PtySize) {
         self.desired.send_if_modified(|cur| {
@@ -904,7 +999,8 @@ async fn connect_once(
         _ = shutdown.changed() => Ok(()),
         _ = out.closed() => Ok(()),
         result = async {
-            control.call("session.attach", json!({"session_id":target.session})).await?;
+            let reply = control.call("session.attach", json!({"session_id":target.session})).await?;
+            control.track_ownership(target, &reply);
             attached(&mut control, target, commands, resize, out, generation, claimed, health, repaint).await
         } => result,
     };
@@ -979,10 +1075,16 @@ async fn attached(
         let mode = if *claimed { "request" } else { "take" };
         *claimed = true;
         control.call("session.own_block", json!({"session_id":target.session,"block_ids":[target.block],"mode":mode})).await?;
+        // Older servers may not include a usable ownership record in the
+        // claim reply. The list contains the same block owner information.
+        if control.size_control() == SizeControl::Unknown {
+            control.call("session.list_blocks", json!({"session_id":target.session})).await?;
+        }
         let initial = *resize.borrow_and_update();
         resize_block(control, target, initial).await?;
         *commands.lock().unwrap() = Some((generation, queue.clone()));
-        update_health(health, repaint, ConnectionStatus::Ready { generation });
+        let mut reported_control = control.size_control();
+        update_health(health, repaint, ConnectionStatus::Ready { generation, size_control: reported_control });
         send(out, Output::Ready { generation }).await?;
         let mut heartbeat = tokio::time::interval_at(tokio::time::Instant::now() + HEARTBEAT, HEARTBEAT);
         heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -990,9 +1092,13 @@ async fn attached(
             tokio::select! {
                 // Idle RPC health check also catches half-open control sockets.
                 _ = heartbeat.tick() => {
-                    control.call("server.version", json!({})).await?;
+                    if control.size_control() == SizeControl::Unknown {
+                        control.call("session.list_blocks", json!({"session_id":target.session})).await?;
+                    } else {
+                        control.call("server.version", json!({})).await?;
+                    }
                 }
-                event = next_json(&mut control.ws) => { event?; }
+                event = next_json(&mut control.ws) => { control.observe_ownership(&event?); }
                 changed = resize.changed() => {
                     changed?;
                     let size = *resize.borrow_and_update();
@@ -1002,18 +1108,39 @@ async fn attached(
                     let result = match command {
                         Command::Input(text) => control.call("com.superlogical.terminal.write", json!({"session_id":target.session,"block_id":target.block,"args":{"data":text}})).await,
                         Command::Event(event) | Command::Motion(event) => control.call("block.event", json!({"session_id":target.session,"block_id":target.block,"event":event})).await,
+                        Command::TakeSizeControl => {
+                            // Only an explicit user action takes ownership of
+                            // this block on an already attached connection.
+                            let result = control.call("session.own_block", json!({"session_id":target.session,"block_ids":[target.block],"mode":"take"})).await;
+                            if result.is_ok() && (reported_control == SizeControl::Here
+                                || control.size_control() != SizeControl::Here) {
+                                let size = *resize.borrow_and_update();
+                                resize_block(control, target, size).await?;
+                            }
+                            result
+                        }
                     };
                     if let Err(error) = result {
                         // A negative RPC response is not a disconnected socket.
                         // A missing response, however, is delivery-ambiguous:
                         // reconnect and never replay the operation.
                         if error.downcast_ref::<RpcError>().is_some_and(|e| !e.target_or_permission_lost()) {
-                            send(out, Output::Status(format!("Rex input rejected: {error:#}"))).await?;
+                            send(out, Output::Status(format!("Rex request rejected: {error:#}"))).await?;
                         } else {
                             return Err(error);
                         }
                     }
                 }
+            }
+            // Owner changes can arrive during any RPC, not just while idle.
+            // Resend the latest desired size when the block returns to us.
+            if control.size_control() != reported_control {
+                if control.size_control() == SizeControl::Here {
+                    let size = *resize.borrow_and_update();
+                    resize_block(control, target, size).await?;
+                }
+                reported_control = control.size_control();
+                update_health(health, repaint, ConnectionStatus::Ready { generation, size_control: reported_control });
             }
         }
     };
@@ -1060,6 +1187,8 @@ async fn resize_block(ctrl: &mut Control, target: &Target, size: PtySize) -> Res
         json!({"session_id":target.session,"block_id":target.block,"args":args}),
     )
     .await?;
+    tracing::debug!(block = %target.block, columns = size.cols, rows = size.rows,
+        size_control = ?ctrl.size_control(), "Rex terminal size requested");
     Ok(())
 }
 

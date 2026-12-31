@@ -468,6 +468,27 @@ impl TerminalSession {
             _ => None,
         }
     }
+    fn rex_grid_status(&self) -> Option<String> {
+        let TerminalTransport::Rex(client) = &self.transport else { return None; };
+        let control = client.connection_status().size_control()?;
+        let desired = client.desired_size();
+        let grid = if self.size.cols == usize::from(desired.cols)
+            && self.size.rows == usize::from(desired.rows) {
+            format!("{}×{}", self.size.cols, self.size.rows)
+        } else {
+            format!("{}×{} (window {}×{})", self.size.cols, self.size.rows, desired.cols, desired.rows)
+        };
+        Some(format!("{} · {}", grid, control.label()))
+    }
+    fn take_rex_size_control(&mut self) {
+        if let TerminalTransport::Rex(client) = &self.transport {
+            match client.take_size_control() {
+                Ok(()) => self.status.clear(),
+                Err(error) => self.status = error.to_string(),
+            }
+        }
+    }
+
     fn send_input(&mut self, bytes: &[u8]) -> std::io::Result<()> {
         let writer: &mut dyn Write = match &mut self.transport {
             TerminalTransport::Pty { writer, .. } => writer,
@@ -947,6 +968,8 @@ impl TerminalSession {
                         self.graphics.advance(&mut self.parser, &mut self.term);
                     }
                     rex::Output::Resize(size) => {
+                        tracing::debug!(session_id = %self.log_id, columns = size.cols, rows = size.rows,
+                            "Rex terminal size applied");
                         self.size = Size { cols: size.cols as usize, rows: size.rows as usize };
                         self.term.resize(self.size);
                     }
