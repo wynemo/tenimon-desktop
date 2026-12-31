@@ -1495,8 +1495,10 @@ impl TerminalUi {
                 cols,
                 rows,
             );
-            if cols != pane.size.cols || rows != pane.size.rows || pixels_changed {
-                if let Err(error) = pane.sync_display_scale(window.scale_factor()) {
+            // The Rex grid is server-authoritative and can differ from the
+            // viewport. Always update desired geometry; the transport dedups.
+            if pane.is_rex() || cols != pane.size.cols || rows != pane.size.rows || pixels_changed {
+                if (!pane.is_rex() || pixels_changed) && let Err(error) = pane.sync_display_scale(window.scale_factor()) {
                     pane.status = format!("Display scale sync failed: {error}");
                 }
                 let [pixel_width, pixel_height] = pane.graphics.pixels;
@@ -3211,6 +3213,8 @@ impl Render for TerminalUi {
         let session = self.app.tabs[self.app.active].focused();
         let status = session.status.clone();
         let rex_status = session.rex_connection_status();
+        let rex_grid = session.rex_grid_status();
+        let needs_size_control = rex_status.as_ref().is_some_and(|state| state.needs_size_control());
         let mut footer = div()
             .flex()
             .items_center()
@@ -3225,6 +3229,12 @@ impl Render for TerminalUi {
         if let Some(state) = rex_status {
             footer = footer.child(div().flex_shrink_0().text_color(if state.connected() { theme.foreground() } else { theme.accent() }).child(state.label()));
             let detail = state.detail();
+            if needs_size_control {
+                footer = footer.child(self.button("rex-take-size", "Take size control", cx, |this, _, _| this.session().take_rex_size_control()));
+            }
+            if let Some(grid) = rex_grid {
+                footer = footer.child(div().min_w_0().overflow_hidden().text_ellipsis().child(grid));
+            }
             if !detail.is_empty() {
                 footer = footer.child(div().min_w_0().overflow_hidden().text_ellipsis().child(detail));
             }
@@ -3238,7 +3248,9 @@ impl Render for TerminalUi {
             .flex_col()
             .when(!browser_maximized, |right| right.child(top))
             .child(content)
-            .when(!browser_maximized && self.app.show_status_bar, |right| {
+            // Do not hide the recovery action even when the optional footer
+            // is disabled.
+            .when(!browser_maximized && (self.app.show_status_bar || needs_size_control), |right| {
                 right.child(footer)
             });
         let weak = cx.entity().downgrade();

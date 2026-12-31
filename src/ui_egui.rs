@@ -246,8 +246,9 @@ impl TerminalSession {
             size.cols,
             size.rows,
         );
-        if size.cols != self.size.cols || size.rows != self.size.rows || pixels_changed {
-            if let Err(error) = self.sync_display_scale(ctx.pixels_per_point()) {
+        // Keep the requested size independent of the authoritative Rex grid.
+        if self.is_rex() || size.cols != self.size.cols || size.rows != self.size.rows || pixels_changed {
+            if (!self.is_rex() || pixels_changed) && let Err(error) = self.sync_display_scale(ctx.pixels_per_point()) {
                 self.status = format!("Display scale sync failed: {error}");
             }
             if let Err(error) = self.resize_transport(PtySize {
@@ -1786,7 +1787,9 @@ impl eframe::App for TerminalApp {
                 self.finish_rename_tab();
             }
         }
-        if self.show_status_bar {
+        let needs_size_control = self.tabs[self.active].focused().rex_connection_status().as_ref()
+            .is_some_and(|state| state.needs_size_control());
+        if self.show_status_bar || needs_size_control {
             egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
                 let session = self.tabs[self.active].focused_mut();
                 ui.horizontal(|ui| {
@@ -1795,6 +1798,10 @@ impl eframe::App for TerminalApp {
                     }
                     if let Some(state) = session.rex_connection_status() {
                         ui.colored_label(if state.connected() { self.theme.foreground() } else { self.theme.accent() }, state.label());
+                        if state.needs_size_control() && ui.button("Take size control").clicked() {
+                            session.take_rex_size_control();
+                        }
+                        if let Some(grid) = session.rex_grid_status() { ui.label(grid); }
                         let detail = state.detail();
                         if !detail.is_empty() { ui.label(detail); }
                     }
