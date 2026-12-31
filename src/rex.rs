@@ -608,9 +608,6 @@ impl ConnectionStatus {
             _ => None,
         }
     }
-    pub fn needs_size_control(&self) -> bool {
-        self.size_control().is_some_and(|control| control != SizeControl::Here)
-    }
     pub fn label(&self) -> &'static str {
         match self {
             Self::Connecting => "Rex · Connecting…",
@@ -656,6 +653,7 @@ const MAX_BATCH_BYTES: usize = 32 * 1024;
 struct QueueState {
     pending: VecDeque<Command>,
     last_motion: Option<Value>,
+    size_claim_pending: bool,
 }
 #[derive(Default)]
 struct CommandQueue {
@@ -665,6 +663,10 @@ struct CommandQueue {
 impl CommandQueue {
     fn push(&self, cmd: Command) -> io::Result<()> {
         let mut state = self.state.lock().unwrap();
+        let size_claim = matches!(&cmd, Command::TakeSizeControl);
+        if size_claim && state.size_claim_pending {
+            return Ok(());
+        }
         if let Command::Motion(event) = &cmd {
             if state.last_motion.as_ref() == Some(event) {
                 return Ok(());
@@ -702,10 +704,17 @@ impl CommandQueue {
                 }
             }
         }
+        if size_claim {
+            state.size_claim_pending = true;
+        }
         state.pending.push_back(cmd);
         drop(state);
         self.wake.notify_one();
         Ok(())
+    }
+
+    fn finish_size_claim(&self) {
+        self.state.lock().unwrap().size_claim_pending = false;
     }
 
     async fn recv(&self) -> Command {
@@ -724,6 +733,11 @@ type InputGate = Arc<Mutex<Option<(u64, Arc<CommandQueue>)>>>;
 pub struct Client {
     commands: InputGate,
     ready_generation: Option<u64>,
+    // At most one automatic claim for a focused viewport/generation. Explicit
+    // input can re-arm it, but passive redraws must not start an ownership war.
+    foreground_claim: Option<(u64, u16, u16, u16, u16)>,
+    last_auto_claim: Option<Instant>,
+    owned_since: Option<Instant>,
     health: ConnectionHealth,
     repaint: Arc<Repaint>,
     desired: watch::Sender<PtySize>,
@@ -756,6 +770,9 @@ impl Client {
             Self {
                 commands,
                 ready_generation: None,
+                foreground_claim: None,
+                last_auto_claim: None,
+                owned_since: None,
                 health,
                 repaint,
                 desired,
@@ -797,8 +814,44 @@ impl Client {
             .ok_or_else(|| io::Error::other("Rex not ready: input not sent"))?;
         queue.push(cmd)
     }
-    pub fn take_size_control(&self) -> io::Result<()> {
-        self.enqueue(Command::TakeSizeControl)
+    pub fn sync_foreground_size(&mut self, focused: bool, cols: usize, rows: usize, explicit: bool) -> io::Result<()> {
+        if !focused {
+            self.foreground_claim = None;
+            self.owned_since = None;
+            return Ok(());
+        }
+        let ConnectionStatus::Ready { generation, size_control } = self.connection_status() else {
+            self.owned_since = None;
+            return Ok(());
+        };
+        if size_control == SizeControl::Here {
+            // Re-arm after stable ownership so an unrelated, later owner loss
+            // is repaired automatically as well. Do not re-arm on immediate
+            // ownership churn with another active client.
+            let since = self.owned_since.get_or_insert_with(Instant::now);
+            if since.elapsed() >= Duration::from_secs(5) {
+                self.foreground_claim = None;
+            }
+            return Ok(());
+        }
+        self.owned_since = None;
+        let size = self.desired_size();
+        if !explicit && cols == usize::from(size.cols) && rows == usize::from(size.rows) {
+            return Ok(());
+        }
+        let claim = (generation, size.cols, size.rows, size.pixel_width, size.pixel_height);
+        if !explicit && self.foreground_claim == Some(claim) {
+            return Ok(());
+        }
+        // Local resize/focus can produce many frames or key repeats. A short
+        // cooldown plus queue dedup keeps them from stacking take RPCs.
+        if self.last_auto_claim.is_some_and(|last| last.elapsed() < Duration::from_millis(750)) {
+            return Ok(());
+        }
+        self.enqueue(Command::TakeSizeControl)?;
+        self.foreground_claim = Some(claim);
+        self.last_auto_claim = Some(Instant::now());
+        Ok(())
     }
     pub fn desired_size(&self) -> PtySize {
         *self.desired.borrow()
@@ -1105,12 +1158,13 @@ async fn attached(
                     resize_block(control, target, size).await?;
                 }
                 command = queue.recv() => {
+                    let size_claim = matches!(&command, Command::TakeSizeControl);
                     let result = match command {
                         Command::Input(text) => control.call("com.superlogical.terminal.write", json!({"session_id":target.session,"block_id":target.block,"args":{"data":text}})).await,
                         Command::Event(event) | Command::Motion(event) => control.call("block.event", json!({"session_id":target.session,"block_id":target.block,"event":event})).await,
                         Command::TakeSizeControl => {
-                            // Only an explicit user action takes ownership of
-                            // this block on an already attached connection.
+                            // Foreground interactions take only this block's
+                            // ownership; stale queues never cross generations.
                             let result = control.call("session.own_block", json!({"session_id":target.session,"block_ids":[target.block],"mode":"take"})).await;
                             if result.is_ok() && (reported_control == SizeControl::Here
                                 || control.size_control() != SizeControl::Here) {
@@ -1120,6 +1174,9 @@ async fn attached(
                             result
                         }
                     };
+                    if size_claim {
+                        queue.finish_size_claim();
+                    }
                     if let Err(error) = result {
                         // A negative RPC response is not a disconnected socket.
                         // A missing response, however, is delivery-ambiguous:

@@ -480,11 +480,10 @@ impl TerminalSession {
         };
         Some(format!("{} · {}", grid, control.label()))
     }
-    fn take_rex_size_control(&mut self) {
-        if let TerminalTransport::Rex(client) = &self.transport {
-            match client.take_size_control() {
-                Ok(()) => self.status.clear(),
-                Err(error) => self.status = error.to_string(),
+    fn sync_rex_foreground_size(&mut self, focused: bool, explicit: bool) {
+        if let TerminalTransport::Rex(client) = &mut self.transport {
+            if let Err(error) = client.sync_foreground_size(focused, self.size.cols, self.size.rows, explicit) {
+                self.status = error.to_string();
             }
         }
     }
@@ -597,6 +596,7 @@ impl TerminalSession {
     }
 
     fn write_user(&mut self, bytes: &[u8]) {
+        self.sync_rex_foreground_size(true, true);
         self.programs.seen();
         self.write(bytes);
     }
@@ -692,6 +692,7 @@ impl TerminalSession {
         if self.paste_busy {
             return;
         }
+        self.sync_rex_foreground_size(true, true);
         if let TerminalTransport::Rex(client) = &self.transport {
             self.paste_rex_generation = client.generation();
             if self.paste_rex_generation.is_none() {
@@ -1475,11 +1476,16 @@ impl TerminalApp {
         }
     }
 
-    fn report_terminal_focus(&mut self, window_focused: bool) {
+    fn report_terminal_focus(&mut self, window_focused: bool, rex_foreground: bool) {
         for (tab_index, tab) in self.tabs.iter_mut().enumerate() {
             for (pane_index, pane) in tab.panes.iter_mut().enumerate() {
-                if let TerminalTransport::Rex(client) = &pane.transport {
+                if pane.is_rex() {
                     let focused = window_focused && tab_index == self.active && pane_index == tab.active;
+                    // Size ownership is needed by an interactive foreground
+                    // viewport even if the terminal has disabled focus events.
+                    let visible = rex_foreground && tab_index == self.active && pane_index == tab.active;
+                    pane.sync_rex_foreground_size(visible, false);
+                    let TerminalTransport::Rex(client) = &pane.transport else { unreachable!() };
                     // Avoid unnecessary block.event RPCs while focus reporting
                     // is disabled; don't replay the previous focus notification.
                     if !pane.term.mode().contains(TermMode::FOCUS_IN_OUT) {
