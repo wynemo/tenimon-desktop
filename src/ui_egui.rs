@@ -842,6 +842,9 @@ impl TerminalTab {
                 && ui.rect_contains_pointer(rect)
             {
                 self.select(index);
+                if keyboard_enabled && ctx.input(|input| input.pointer.primary_pressed()) {
+                    self.focused_mut().sync_rex_foreground_size(true, true);
+                }
             }
         }
         for (index, rect) in rectangles {
@@ -987,14 +990,12 @@ impl eframe::App for TerminalApp {
                 self.close_tab(index);
             }
         }
-        self.report_terminal_focus(
-            ctx.input(|input| input.focused)
-                && !self.settings_open
-                && !self.files_focused
-                && self.share_address.is_none()
+        let terminal_visible = ctx.input(|input| input.focused)
+            && !self.settings_open
+            && self.share_address.is_none()
             && !self.rex_picker_open()
-                && self.connection_info.is_none(),
-        );
+            && self.connection_info.is_none();
+        self.report_terminal_focus(terminal_visible && !self.files_focused, terminal_visible);
         self.poll_files(true);
         let profile_poll = poll_start.map(|start| start.elapsed());
         #[cfg(windows)]
@@ -1045,6 +1046,7 @@ impl eframe::App for TerminalApp {
             if !self.tabs.is_empty() && (next || previous) {
                 let count = self.tabs.len();
                 self.select((self.active + if previous { count - 1 } else { 1 }) % count);
+                self.tabs[self.active].focused_mut().sync_rex_foreground_size(true, true);
             }
         }
         let mut rename = None;
@@ -1277,6 +1279,7 @@ impl eframe::App for TerminalApp {
         }
         if let Some(index) = selected {
             self.select(index);
+            self.tabs[self.active].focused_mut().sync_rex_foreground_size(true, true);
         }
         if let Some(index) = closed {
             self.close_tab(index);
@@ -1787,9 +1790,7 @@ impl eframe::App for TerminalApp {
                 self.finish_rename_tab();
             }
         }
-        let needs_size_control = self.tabs[self.active].focused().rex_connection_status().as_ref()
-            .is_some_and(|state| state.needs_size_control());
-        if self.show_status_bar || needs_size_control {
+        if self.show_status_bar {
             egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
                 let session = self.tabs[self.active].focused_mut();
                 ui.horizontal(|ui| {
@@ -1798,9 +1799,6 @@ impl eframe::App for TerminalApp {
                     }
                     if let Some(state) = session.rex_connection_status() {
                         ui.colored_label(if state.connected() { self.theme.foreground() } else { self.theme.accent() }, state.label());
-                        if state.needs_size_control() && ui.button("Take size control").clicked() {
-                            session.take_rex_size_control();
-                        }
                         if let Some(grid) = session.rex_grid_status() { ui.label(grid); }
                         let detail = state.detail();
                         if !detail.is_empty() { ui.label(detail); }

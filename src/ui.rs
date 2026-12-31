@@ -494,6 +494,7 @@ pub(super) struct TerminalUi {
     last_blink: Instant,
     profile: Option<profiling::Profile>,
     focused: bool,
+    window_active: bool,
     hover: Option<(usize, TerminalLink)>,
     context_menu: bool,
     workspace_split: gpui::Entity<gpui_component::resizable::ResizableState>,
@@ -563,8 +564,9 @@ impl TerminalUi {
         // Keep a window subscription even when a modal removes the input handler.
         let redraw = cx.observe_in(&cx.entity(), window, |_, _, window, _| window.refresh());
         let activation = cx.observe_window_activation(window, |this, window, cx| {
-            this.focused = window.is_window_active();
-            if this.focused {
+            this.window_active = window.is_window_active();
+            this.focused = this.window_active && this.focus.is_focused(window);
+            if this.window_active {
                 this.app.git.refresh();
             }
             if !this.app.tabs.is_empty() {
@@ -836,6 +838,7 @@ impl TerminalUi {
             last_blink: Instant::now(),
             profile: profiling::Profile::new(),
             focused: true,
+            window_active: window.is_window_active(),
             hover: None,
             context_menu: false,
             workspace_split: cx.new(|_| gpui_component::resizable::ResizableState::default()),
@@ -954,7 +957,10 @@ impl TerminalUi {
         #[cfg(not(windows))]
         let presented = true;
         self.app
-            .report_terminal_focus(self.focused && !self.blocked() && presented);
+            .report_terminal_focus(
+                self.focused && !self.blocked() && presented,
+                self.window_active && !self.blocked() && presented,
+            );
         changed |= self.app.poll_files(presented);
         for tab in &mut self.app.tabs {
             for pane in &mut tab.panes {
@@ -1550,6 +1556,9 @@ impl TerminalUi {
             return;
         }
         let pane = self.app.tabs[self.app.active].focused_mut();
+        if event.button == MouseButton::Left {
+            pane.sync_rex_foreground_size(true, true);
+        }
         remember_ime_pointer(pane, geo.terminal, event.position);
         let cell = self.cell;
         let (pos, side, report, link) = {
@@ -1819,7 +1828,8 @@ impl TerminalUi {
             self.graphics_images = current;
         }
         let theme = self.app.theme;
-        self.focused = self.focus.is_focused(window) && window.is_window_active();
+        self.window_active = window.is_window_active();
+        self.focused = self.focus.is_focused(window) && self.window_active;
         let tab = &mut self.app.tabs[self.app.active];
         for geo in &self.panes {
             let focused = geo.index == tab.active;
@@ -3214,7 +3224,6 @@ impl Render for TerminalUi {
         let status = session.status.clone();
         let rex_status = session.rex_connection_status();
         let rex_grid = session.rex_grid_status();
-        let needs_size_control = rex_status.as_ref().is_some_and(|state| state.needs_size_control());
         let mut footer = div()
             .flex()
             .items_center()
@@ -3229,9 +3238,6 @@ impl Render for TerminalUi {
         if let Some(state) = rex_status {
             footer = footer.child(div().flex_shrink_0().text_color(if state.connected() { theme.foreground() } else { theme.accent() }).child(state.label()));
             let detail = state.detail();
-            if needs_size_control {
-                footer = footer.child(self.button("rex-take-size", "Take size control", cx, |this, _, _| this.session().take_rex_size_control()));
-            }
             if let Some(grid) = rex_grid {
                 footer = footer.child(div().min_w_0().overflow_hidden().text_ellipsis().child(grid));
             }
@@ -3248,9 +3254,7 @@ impl Render for TerminalUi {
             .flex_col()
             .when(!browser_maximized, |right| right.child(top))
             .child(content)
-            // Do not hide the recovery action even when the optional footer
-            // is disabled.
-            .when(!browser_maximized && (self.app.show_status_bar || needs_size_control), |right| {
+            .when(!browser_maximized && self.app.show_status_bar, |right| {
                 right.child(footer)
             });
         let weak = cx.entity().downgrade();
@@ -4048,6 +4052,7 @@ impl TerminalUi {
             }
         }
         self.app.select(index);
+        self.session().sync_rex_foreground_size(true, true);
     }
 
     fn new_tab(&mut self, _cx: &mut ViewContext<Self>) {
