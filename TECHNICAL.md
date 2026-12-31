@@ -12,31 +12,54 @@ Rust 原生终端，Windows / macOS 使用 GPUI 0.3.0，Linux 保留原有 egui 
 
 发布产物使用 `tenimon` 名称：主程序为 `tenimon` / `tenimon.exe`，macOS 应用为 `tenimon.app`，共享辅助程序为 `tenimon-tailcat` / `tenimon-tailcat.exe`，压缩包前缀为 `tenimon-<版本>-<平台>`。仓库为 `wynemo/tenimon-desktop`。内部 Rust crate、配置目录、日志标识和环境变量统一使用 `tenimon` / `TENIMON_*`；屏幕共享协议名称和控制序列保留原标识，二维码使用 `tenimon://tenimon/connect`，不再接受旧链接。
 
-### 本地 Rex 会话（第一阶段）
+### 本地与远程 Rex 会话
 
-macOS / Linux 可通过顶部 **Rex** 按钮连接已经运行的本机 Rex Server。在列表中选择
-session / tab / terminal block 后，可查看实际终端标题、工作目录、前台进程、尺寸、
-程序状态与只读实时彩色文本预览。点击 Attach 才取得 block 所有权并打开原生终端标签；
-关闭标签只解除连接，不会结束 Rex 中的程序。列表及详情定期刷新，预览使用独立的数据流，
-不移动焦点、不改变原 block 大小、不把终端查询响应发送给服务器。连接选择优先使用明确路径，其次使用 `REX_SERVER`，最后探测
-本机标准 Unix socket 路径；探测到多个可用服务器时要求明确选择。
+通过顶部 **Rex** 按钮连接已经运行的 Rex Server。macOS / Linux 支持 Local 自动探测本机 Unix socket；
+macOS / Linux / Windows 支持输入明确的远程 HTTP(S) 地址并点击 Connect。列表中选择 session / tab / terminal
+block 后可查看标题、工作目录、前台进程、尺寸、状态及只读实时彩色文本预览，点击 Attach 才取得
+block 所有权并打开终端标签。关闭标签只解除连接，不会结束 Rex 中的程序。列表及详情定期刷新，
+预览使用独立数据流，不移动焦点、不改变 block 大小、不发送终端查询响应。启动选择优先明确的
+`--rex-server` / `--rex-socket`，其次 `REX_SERVER`，最后探测本机 Unix socket（Windows 无本地探测）。
 
 ```sh
 tenimon --rex
 tenimon --rex-socket '/path/to/server.sock'
+tenimon --rex-server 'https://rex.example.ts.net'
+tenimon --rex-server 'http://100.64.0.10:7297'
 ```
 
-控制与终端数据分别通过 Unix socket 上的 WebSocket 连接，协商 API revision 10–11。
+远程直连使用 Rex 自身的 HTTP(S) WebSocket 接口，并不改变服务端的授权策略。推荐直接使用
+已授权的 Tailscale HTTPS 地址；TLS 使用公开信任根和主机名校验，不跳过证书校验，不自动降级到 HTTP。
+普通 HTTP 未加密，**只应在受信任的私网、VPN 或本地安全转发上使用**。
+Rex 默认不监听网络；官方支持 `tailnet://:7297`（Tailscale 身份授权）及 HTTPS Tailscale Serve；
+匿名 HTTP 监听必须由服务端显式允许，能接入该端口的调用者拥有服务器允许的权限。
+不要将匿名 Rex 端口暴露到公网。如需配置远端监听，请参考
+[Rex 远程访问文档](https://www.superlogical.com/rex/docs/linux/remote-access)。
+Tenimon 不会自动修改服务端监听设置，也不实现 Rex/Tailcat 设备配对码或 login-server 的账号选择。
+HTTP 401/403 或 TLS 失败直接显示错误，不重试其它协议。
+Windows 仅支持远程地址，不连接本机 Rex named pipe。
+
+本地和远程共享 `/api/control` 与 `/api/data` 的 WebSocket 协议，协商 API revision 10–11。
 初始 Ghostty GHOSTSNP v1 快照校验记录 CRC32C 后导入 alacritty_terminal 的单元格、主/
 备用屏幕、光标、常用模式及有限滚动历史；后续 VT 与 Rex resize 元数据按数据流顺序处理，
 本地不提前 reflow，不重复响应服务端已处理的终端查询。交互时取得 block 所有权，输入和
 窗口尺寸操作串行发送；鼠标与粘贴使用 Rex block events。浏览不取得所有权。连接中断后
-保留最后画面及错误状态，不自动重放输入；重新打开 Rex 列表可再次连接。
+保留最后画面并按 1、2、4 秒递增（最多 30 秒）自动重连原 endpoint/session/block，重新取数据 ticket、
+导入完整快照并同步最新窗口尺寸。控制通道使用 15 秒健康检查，数据通道独立使用 WebSocket Ping/Pong；
+超时、断开均重新建立两个通道。断线到新快照就绪期间不接受键鼠或粘贴，丢弃旧连接的未发送及
+结果不确定的输入，不自动重放；恢复时请求所有权，不强制抢回另一客户端已取得的所有权。
+权限拒绝、目标不存在或不兼容协议停止重试；关闭标签立即取消恢复，不关闭 Rex 中的程序。
+连接状态独立于最近的输入/剪贴板提示：状态栏显示真实连接阶段，连接、恢复或断线期间
+终端中央显示状态提示，保留最后一帧；快照在 UI 中恢复并开放本次连接的输入队列后才显示 Connected。
+控制请求仍按响应串行执行以保持键盘、鼠标与粘贴的顺序；同一连接内积压的连续键盘字节
+合并为最多 32 KiB 的批次，相邻、同一按键与修饰键的鼠标移动仅保留最新位置，重复位置不再排队。
+按下、释放、滚轮、粘贴及其他可靠事件仍是顺序边界，不静默丢弃；队列满且无法腾出移动事件时明确提示输入未发送，
+与网络断开区分。大型数据帧拆为 16 KiB 的有序片段，Rex 终端输出处理每轮约 8 ms 后让出 UI，避免持续输出阻塞键鼠处理。
 
-当前首版仅本地 Unix socket，不依赖 rex-attach 可执行文件或新的原生 Ghostty/Zig 构建。
-初始快照中的既有 Kitty 图像、动画和部分不被 alacritty_terminal 支持的 Ghostty 专用状态
-暂不导入（后续普通 VT/Kitty 输出仍走原有解析路径）；远程 TCP、自动重连与同步主题
-属于后续功能。请优先用正常文本会话进行首次验收。
+不依赖 rex-attach 可执行文件或新的原生 Ghostty/Zig 构建。初始快照中的既有 Kitty 图像、
+动画及部分 Ghostty 专用状态暂不导入（后续普通 VT/Kitty 输出仍走原有解析路径）。
+远端目录只在 Rex 详情中显示，不用于本地 Files/Git 或本地 shell 的 cwd；远程支持文本粘贴，
+不把本机截图路径发送给远端，远程图片上传及同步主题暂未实现。
 
 ### 项目图标
 

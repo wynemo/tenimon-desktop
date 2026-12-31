@@ -282,7 +282,7 @@ async fn read_info(control: &mut Control, target: &Target) -> Info {
     }
 }
 async fn monitor_info(target: &Target, tx: &watch::Sender<Inspection>) -> Result<()> {
-    let mut control = Control::connect(&target.socket).await?;
+    let mut control = Control::connect(&target.endpoint).await?;
     control
         .call("session.attach", json!({"session_id":target.session}))
         .await?;
@@ -300,7 +300,7 @@ async fn monitor_info(target: &Target, tx: &watch::Sender<Inspection>) -> Result
 }
 
 async fn monitor_preview(target: &Target, tx: &watch::Sender<Inspection>) -> Result<()> {
-    let mut control = Control::connect(&target.socket).await?;
+    let mut control = Control::connect(&target.endpoint).await?;
     control
         .call("session.attach", json!({"session_id":target.session}))
         .await?;

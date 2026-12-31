@@ -7,7 +7,6 @@ mod viewer;
 mod pairing;
 mod virtual_screen;
 mod connection_info;
-#[cfg(unix)]
 mod rex_picker;
 
 use super::*;
@@ -501,6 +500,7 @@ pub(super) struct TerminalUi {
     workspace_context: Option<u64>,
     tab_context: Option<u64>,
     rename_input: gpui::Entity<InputState>,
+    rex_input: gpui::Entity<InputState>,
     share_input: gpui::Entity<InputState>,
     share_name_input: gpui::Entity<InputState>,
     share_proxy_input: gpui::Entity<InputState>,
@@ -683,6 +683,24 @@ impl TerminalUi {
                 cx.notify();
             }
         }));
+        let rex_input = cx.new(|cx| InputState::new(window, cx)
+            .placeholder("https://rex.example.ts.net or http://host:7297")
+            .default_value(app.rex_address.clone()));
+        settings_subscriptions.push(cx.subscribe_in(
+            &rex_input, window, |this, input, event, _, cx| {
+                if this.app.rex_picker_open() {
+                    if matches!(event, InputEvent::Change) {
+                        this.app.rex_address = input.read(cx).value().to_string();
+                    }
+                    if matches!(event, InputEvent::PressEnter { .. }) {
+                        let address = input.read(cx).value().to_string();
+                        this.app.rex_address = address.clone();
+                        this.app.begin_remote_rex(&address);
+                    }
+                    cx.notify();
+                }
+            }
+        ));
         let rename_input = cx.new(|cx| InputState::new(window, cx));
         settings_subscriptions.push(cx.subscribe_in(
             &rename_input,
@@ -824,6 +842,7 @@ impl TerminalUi {
             workspace_context: None,
             tab_context: None,
             rename_input,
+            rex_input,
             share_input,
             share_name_input,
             share_proxy_input,
@@ -892,7 +911,6 @@ impl TerminalUi {
         }
         let started = Instant::now();
         let mut changed = self.app.updater.poll();
-        #[cfg(unix)]
         { changed |= self.app.poll_rex(); }
         if self
             .share_host
@@ -1332,7 +1350,6 @@ impl TerminalUi {
                 self.app.connection_info = None;
                 self.app.rename_tab = None;
                 self.app.share_address = None;
-                #[cfg(unix)]
                 { self.app.rex_picker = None; }
                 self.menu = None;
                 self.focus.focus(window, cx);
@@ -1808,6 +1825,7 @@ impl TerminalUi {
             let pane = &mut tab.panes[geo.index];
             pane.cursor_settings = self.app.cursor_settings;
             pane.font_settings = self.app.font_settings.clone();
+            let connection = pane.rex_connection_status();
             window.with_content_mask(
                 Some(ContentMask {
                     bounds: geo.terminal,
@@ -1817,7 +1835,7 @@ impl TerminalUi {
                         pane,
                         geo.terminal,
                         self.cell,
-                        focused && self.focused,
+                        focused && self.focused && connection.as_ref().is_none_or(|state| state.connected()),
                         theme,
                         self.hover
                             .as_ref()
@@ -1826,6 +1844,9 @@ impl TerminalUi {
                         window,
                         cx,
                     );
+                    if let Some(state) = connection.as_ref().filter(|state| !state.connected()) {
+                        paint_rex_status(pane, geo.terminal, theme, state, window, cx);
+                    }
                 },
             );
         }
@@ -1868,6 +1889,37 @@ impl TerminalUi {
                 cx.notify();
             }))
     }
+}
+
+// A connecting/restoring/disconnected pane retains its last VT frame; this
+// badge is painted above it and is independent of the optional status bar.
+fn paint_rex_status(
+    pane: &TerminalSession,
+    rect: Rect,
+    theme: ThemeMode,
+    state: &rex::ConnectionStatus,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let width = px(240.).min((rect.size.width - px(16.)).max(px(0.)));
+    let height = px(36.).min((rect.size.height - px(8.)).max(px(0.)));
+    if width <= px(20.) || height <= px(8.) {
+        return;
+    }
+    let center = rect.center();
+    let card = Bounds::new(point(center.x - width * 0.5, center.y - height * 0.5), size(width, height));
+    window.paint_quad(fill(card, theme.surface()));
+    window.paint_quad(gpui::outline(card, theme.accent(), gpui::BorderStyle::Solid));
+    paint_text(
+        &pane.font_settings,
+        state.label(),
+        point(card.left() + px(10.), card.top()),
+        height,
+        theme.foreground(),
+        Some(width - px(20.)),
+        window,
+        cx,
+    );
 }
 
 fn text_run(text: &str, color: Rgba) -> TextRun {
@@ -2597,7 +2649,6 @@ impl Render for TerminalUi {
                     this.menu = None;
                 }))
             });
-        #[cfg(unix)]
         let menu = menu.child(self.menu_button("rex-local", "Rex", cx, |this,_,_| {
             this.app.begin_rex();
             this.menu = None;
@@ -3157,8 +3208,10 @@ impl Render for TerminalUi {
                     ),
             );
         }
-        let status = self.app.tabs[self.app.active].focused().status.clone();
-        let footer = div()
+        let session = self.app.tabs[self.app.active].focused();
+        let status = session.status.clone();
+        let rex_status = session.rex_connection_status();
+        let mut footer = div()
             .flex()
             .items_center()
             .h(px(24.))
@@ -3168,8 +3221,15 @@ impl Render for TerminalUi {
             .bg(theme.surface())
             .border_t_1()
             .border_color(theme.border())
-            .child(self.button("paste", tr("Paste"), cx, |this, _, _| this.session().paste()))
-            .child(div().overflow_hidden().text_ellipsis().child(status));
+            .child(self.button("paste", tr("Paste"), cx, |this, _, _| this.session().paste()));
+        if let Some(state) = rex_status {
+            footer = footer.child(div().flex_shrink_0().text_color(if state.connected() { theme.foreground() } else { theme.accent() }).child(state.label()));
+            let detail = state.detail();
+            if !detail.is_empty() {
+                footer = footer.child(div().min_w_0().overflow_hidden().text_ellipsis().child(detail));
+            }
+        }
+        let footer = footer.child(div().min_w_0().overflow_hidden().text_ellipsis().child(status));
         let right = div()
             .flex_1()
             .min_w_0()
@@ -3560,7 +3620,6 @@ impl Render for TerminalUi {
         if self.app.connection_info.is_some() {
             root = root.child(self.connection_info_panel(window, cx));
         }
-        #[cfg(unix)]
         if self.app.rex_picker_open() {
             root = root.child(self.rex_panel(window,cx));
         }

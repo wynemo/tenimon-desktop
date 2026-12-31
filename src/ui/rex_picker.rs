@@ -25,8 +25,25 @@ impl TerminalUi {
             .child(
                 div()
                     .text_size(rems(20. / 12.))
-                    .child("Connect to local Rex"),
+                    .child("Connect to Rex"),
             );
+        let mut server_row = div().flex().items_center().gap(px(8.))
+            .child(div().flex_1().min_w_0().child(Input::new(&self.rex_input)))
+            .child(self.button("rex-remote", "Connect", cx, |this, _, cx| {
+                let address = this.rex_input.read(cx).value().to_string();
+                this.app.rex_address = address.clone();
+                this.app.begin_remote_rex(&address);
+                cx.notify();
+            }));
+        #[cfg(unix)]
+        {
+            server_row = server_row.child(self.button("rex-local-discover", "Local", cx, |this, _, cx| {
+                this.app.rex_picker = Some(rex::Picker::local());
+                cx.notify();
+            }));
+        }
+        panel = panel.child(server_row).child(div().text_size(px(11.)).text_color(theme.tab_icon())
+            .whitespace_normal().child("HTTPS verifies the server certificate. HTTP is unencrypted: use only on a trusted private network or VPN. Rex authorization is enforced by the server."));
         match &picker.result {
             None => panel = panel.child("Discovering Rex sessions…"),
             Some(Err(error)) => panel = panel.child(div().whitespace_normal().child(error.clone())),
@@ -36,7 +53,7 @@ impl TerminalUi {
                         .text_color(theme.tab_icon())
                         .text_size(px(11.))
                         .whitespace_normal()
-                        .child(choices.socket.display().to_string()),
+                        .child(format!("{} · {}", choices.endpoint, choices.endpoint.transport())),
                 );
                 let mut list = div()
                     .id("rex-targets")
