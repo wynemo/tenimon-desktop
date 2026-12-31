@@ -29,12 +29,40 @@ func fullDisplayFilter(_ display: SCDisplay) -> SCContentFilter {
 }
 
 @available(macOS 13.0, *)
+func captureConfiguration(width: Int, height: Int, maxWidth: Int, fps: Int32,
+                          control: Bool) -> SCStreamConfiguration {
+    let scale = min(1.0, Double(maxWidth) / Double(width), 16384.0 / Double(height),
+                    sqrt(Double(64 * 1024 * 1024) / (Double(width) * Double(height) * 3)))
+    let config = SCStreamConfiguration()
+    config.width = max(1, Int(Double(width) * scale))
+    config.height = max(1, Int(Double(height) * scale))
+    config.pixelFormat = kCVPixelFormatType_32BGRA
+    config.colorSpaceName = CGColorSpace.sRGB
+    config.minimumFrameInterval = CMTime(value: 1, timescale: fps)
+    config.queueDepth = 3
+    config.showsCursor = !control
+    config.capturesAudio = false
+    if #available(macOS 14.0, *) {
+        config.scalesToFit = true
+        config.preservesAspectRatio = true
+        config.ignoreShadowsSingleWindow = true
+    }
+    return config
+}
+
+@available(macOS 13.0, *)
 final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
     let queue = DispatchQueue(label: "tenimon.capture")
     let virtualDesktopCapture = VirtualDesktopCapture()
     var isVirtualDisplay = false
-    var stream: SCStream?
+    var stream: SCStream? // main actor
+    var replacementStream: SCStream? // main actor, not yet promoted
+    var replacementError: Error? // main actor
+    var outputStream: SCStream? // capture queue; reject late frames from retired streams
+    var outputReceivedFrame = false // capture queue
     var configuration: SCStreamConfiguration?
+    var maxCaptureWidth = 3840
+    var captureFPS: Int32 = 15
     var sessionPaused = false // main thread
     var paused = false // capture queue
     var announceRecovery = false // capture queue
@@ -52,12 +80,18 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
     var lastPointer = CGPoint.zero
     var lastClick: (Int32, CGPoint, TimeInterval, Int64)?
     func stream(_ stream: SCStream, didStopWithError error: Error) {
-        if sessionLockState() == 1 { return }
-        reportFailure("Capture stopped: \(error.localizedDescription)")
+        Task { @MainActor [weak self] in
+            guard let self, !stopping, !self.sessionPaused, sessionLockState() != 1 else { return }
+            if self.replacementStream === stream {
+                self.replacementError = error
+            } else if self.stream === stream {
+                reportFailure("Capture stopped: \(error.localizedDescription)")
+            }
+        }
     }
     func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer,
                 of type: SCStreamOutputType) {
-        guard !paused, sessionLockState() != 1, type == .screen, sample.isValid,
+        guard !paused, outputStream === stream, sessionLockState() != 1, type == .screen, sample.isValid,
               let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
               let status = attachments.first?[.status] as? Int,
               status == SCFrameStatus.complete.rawValue,
@@ -67,6 +101,7 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
         guard let base = CVPixelBufferGetBaseAddress(buffer) else { return }
         let w = CVPixelBufferGetWidth(buffer), h = CVPixelBufferGetHeight(buffer)
         let stride = CVPixelBufferGetBytesPerRow(buffer)
+        outputReceivedFrame = true
         // Borrow ScreenCaptureKit's BGRA storage while locked. Rust copies it
         // once; only dirty tiles are converted to RGB by the encoder workers.
         if announceRecovery {
@@ -86,13 +121,13 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
     do {
         // Let ScreenCaptureKit make the actual access decision. Preflight alone
         // can disagree with the current launch context and is not a capture call.
-        var content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         let virtualID = value("--virtual-display-id").flatMap(UInt32.init)
+        var content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: virtualID == nil)
         if let virtualID {
             for _ in 0..<20 where !content.displays.contains(where: { $0.displayID == virtualID }) {
                 try await Task.sleep(nanoseconds: 100_000_000)
                 guard !Task.isCancelled else { return }
-                content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+                content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
             }
             guard value("--display").flatMap(UInt32.init) == virtualID,
                   value("--window") == nil else {
@@ -146,26 +181,20 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
         }
         let requestedWidth = Int(value("--width") ?? "0") ?? 0
         let maxWidth = requestedWidth == 0 ? 3840 : requestedWidth
-        let scale = min(1.0, Double(maxWidth) / Double(width), 16384.0 / Double(height),
-                        sqrt(Double(64 * 1024 * 1024) / (Double(width) * Double(height) * 3)))
-        let config = SCStreamConfiguration()
-        config.width = max(1, Int(Double(width) * scale)); config.height = max(1, Int(Double(height) * scale))
-        config.pixelFormat = kCVPixelFormatType_32BGRA
-        config.colorSpaceName = CGColorSpace.sRGB
-        config.minimumFrameInterval = CMTime(value: 1, timescale: Int32(value("--fps") ?? "15") ?? 15)
-        // Interactive viewers draw their local pointer immediately. Baking the
-        // host pointer into frames adds a full input/capture/network round trip
-        // to every move and dirties tiles even when desktop content is static.
-        config.queueDepth = 3; config.showsCursor = !control; config.capturesAudio = false
-        if #available(macOS 14.0, *) { config.scalesToFit = true; config.preservesAspectRatio = true; config.ignoreShadowsSingleWindow = true }
+        // Interactive viewers draw their local pointer immediately.
+        let fps = Int32(value("--fps") ?? "15") ?? 15
+        let config = captureConfiguration(width: width, height: height, maxWidth: maxWidth,
+                                          fps: fps, control: control)
         let capture = Capture()
         if control { capture.displayActivity = try ScreenSharingActivity() }
         capture.displayID = selectedDisplay; capture.windowID = selectedWindow; capture.windowPID = selectedPID; capture.controlEnabled = control
         capture.isVirtualDisplay = virtualID != nil
         capture.sourceAspect = Double(width) / Double(height)
         capture.configuration = config
+        capture.maxCaptureWidth = maxWidth; capture.captureFPS = fps
         let stream = SCStream(filter: filter, configuration: config, delegate: capture)
         capture.stream = stream
+        capture.queue.sync { capture.outputStream = stream; capture.outputReceivedFrame = false }
         try stream.addStreamOutput(capture, type: .screen, sampleHandlerQueue: capture.queue)
         try await stream.startCapture()
         if let virtualID {
@@ -195,13 +224,18 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
                     capture.sessionPaused = true
                     capture.queue.sync {
                         capture.paused = true
+                        capture.outputStream = nil
                         frameCallback?(nil, 0, -1, 1, nil, callbackContext)
                     }
-                    try? await capture.stream?.stopCapture()
+                    await capture.virtualDesktopCapture.cancelAndWait()
+                    let retired = capture.stream
                     capture.stream = nil
+                    capture.queue.sync { capture.outputStream = nil }
+                    try? await retired?.stopCapture()
+                    try? retired?.removeStreamOutput(capture, type: .screen)
                 } else if sessionLockState() == 0 && capture.sessionPaused {
                     do {
-                        let sources = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+                        let sources = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: !capture.isVirtualDisplay)
                         guard !Task.isCancelled && !stopping else { break }
                         let filter: SCContentFilter
                         if let id = capture.displayID {
@@ -221,10 +255,18 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
                         guard let config = capture.configuration else { throw CaptureFailure(message: "Missing capture configuration") }
                         let stream = SCStream(filter: filter, configuration: config, delegate: capture)
                         capture.stream = stream
-                        capture.queue.sync { capture.paused = false; capture.announceRecovery = true }
+                        capture.queue.sync {
+                            capture.outputStream = stream
+                            capture.outputReceivedFrame = false
+                            capture.paused = false
+                            capture.announceRecovery = true
+                        }
                         try stream.addStreamOutput(capture, type: .screen, sampleHandlerQueue: capture.queue)
                         try await stream.startCapture()
                         capture.sessionPaused = false
+                        if capture.isVirtualDisplay {
+                            capture.virtualDesktopCapture.displayConfigurationChanged()
+                        }
                     } catch {
                         if sessionLockState() == 1 { continue }
                         reportFailure("Could not restore original capture after unlock: \(error.localizedDescription)")
@@ -291,8 +333,12 @@ public func stopCapture() {
                 }
                 releasePointer(capture)
                 capture.displayActivity = nil
-                try? await capture.stream?.stopCapture()
-                capture.virtualDesktopCapture.cancel()
+                await capture.virtualDesktopCapture.cancelAndWait()
+                let retired = capture.stream
+                capture.stream = nil
+                capture.queue.sync { capture.outputStream = nil; capture.paused = true }
+                try? await retired?.stopCapture()
+                try? retired?.removeStreamOutput(capture, type: .screen)
                 capture.queue.sync {} // Drain frame callbacks before Rust releases their context.
                 activeCapture = nil
             }
