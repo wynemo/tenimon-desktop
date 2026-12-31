@@ -932,7 +932,6 @@ impl eframe::App for TerminalApp {
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.updater.poll();
-        #[cfg(unix)]
         { self.poll_rex(); }
         if matches!(self.updater.state, tenimon::update::State::Restarting) {
             for tab in &mut self.tabs {
@@ -1047,7 +1046,6 @@ impl eframe::App for TerminalApp {
         let mut share_started = false;
         egui::TopBottomPanel::top("menu").show(ctx, |ui| {
             egui::MenuBar::new().ui(ui, |ui| {
-                #[cfg(unix)]
                 if ui.button("Rex").clicked() { self.begin_rex(); }
                 if ui.button(tr("Settings")).clicked() {
                     self.settings_open = true;
@@ -1391,20 +1389,29 @@ impl eframe::App for TerminalApp {
                 self.about_open = false;
             }
         }
-        #[cfg(unix)]
         if let Some(picker) = &self.rex_picker {
             let mut selected = None;
             let mut attached = None;
             let mut refresh = false;
             let mut close = false;
+            let mut remote = false;
+            let mut local = false;
             let modal = egui::Modal::new(egui::Id::new("rex-picker")).show(ctx, |ui| {
                 ui.set_width((ctx.content_rect().width()-48.).clamp(200., 900.));
-                ui.heading("Connect to local Rex");
+                ui.heading("Connect to Rex");
+                ui.horizontal(|ui| {
+                    ui.add(egui::TextEdit::singleline(&mut self.rex_address)
+                        .desired_width((ui.available_width()-155.).max(90.))
+                        .hint_text("https://rex.example.ts.net or http://host:7297"));
+                    remote = ui.button("Connect").clicked();
+                    local = ui.button("Local").clicked();
+                });
+                ui.small("HTTPS verifies the server certificate. HTTP is unencrypted: use only on a trusted private network or VPN. Rex authorization is enforced by the server.");
                 match &picker.result {
                     None => { ui.label("Discovering Rex sessions…"); }
                     Some(Err(error)) => { ui.colored_label(self.theme.palette(1),error); }
                     Some(Ok(choices)) => {
-                        ui.small(choices.socket.display().to_string());
+                        ui.small(format!("{} · {}", choices.endpoint, choices.endpoint.transport()));
                         ui.columns(2, |cols|{
                             cols[0].label("Sessions / Tabs / Blocks");
                             egui::ScrollArea::vertical().id_salt("rex-targets").max_height(490.).show(&mut cols[0], |ui| {
@@ -1471,6 +1478,8 @@ impl eframe::App for TerminalApp {
             });
             if let Some(target) = attached { self.connect_rex(target); }
             else if close || modal.should_close() { self.rex_picker=None; }
+            else if remote { let address=self.rex_address.clone(); self.begin_remote_rex(&address); }
+            else if local { self.rex_picker=Some(rex::Picker::local()); }
             else if let Some(picker)=&mut self.rex_picker{
                 if let Some(target)=selected{picker.select(target);}
                 if refresh{picker.retry();}

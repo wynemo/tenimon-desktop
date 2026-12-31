@@ -7,7 +7,6 @@ mod viewer;
 mod pairing;
 mod virtual_screen;
 mod connection_info;
-#[cfg(unix)]
 mod rex_picker;
 
 use super::*;
@@ -501,6 +500,7 @@ pub(super) struct TerminalUi {
     workspace_context: Option<u64>,
     tab_context: Option<u64>,
     rename_input: gpui::Entity<InputState>,
+    rex_input: gpui::Entity<InputState>,
     share_input: gpui::Entity<InputState>,
     share_name_input: gpui::Entity<InputState>,
     share_proxy_input: gpui::Entity<InputState>,
@@ -683,6 +683,24 @@ impl TerminalUi {
                 cx.notify();
             }
         }));
+        let rex_input = cx.new(|cx| InputState::new(window, cx)
+            .placeholder("https://rex.example.ts.net or http://host:7297")
+            .default_value(app.rex_address.clone()));
+        settings_subscriptions.push(cx.subscribe_in(
+            &rex_input, window, |this, input, event, _, cx| {
+                if this.app.rex_picker_open() {
+                    if matches!(event, InputEvent::Change) {
+                        this.app.rex_address = input.read(cx).value().to_string();
+                    }
+                    if matches!(event, InputEvent::PressEnter { .. }) {
+                        let address = input.read(cx).value().to_string();
+                        this.app.rex_address = address.clone();
+                        this.app.begin_remote_rex(&address);
+                    }
+                    cx.notify();
+                }
+            }
+        ));
         let rename_input = cx.new(|cx| InputState::new(window, cx));
         settings_subscriptions.push(cx.subscribe_in(
             &rename_input,
@@ -824,6 +842,7 @@ impl TerminalUi {
             workspace_context: None,
             tab_context: None,
             rename_input,
+            rex_input,
             share_input,
             share_name_input,
             share_proxy_input,
@@ -892,7 +911,6 @@ impl TerminalUi {
         }
         let started = Instant::now();
         let mut changed = self.app.updater.poll();
-        #[cfg(unix)]
         { changed |= self.app.poll_rex(); }
         if self
             .share_host
@@ -1332,7 +1350,6 @@ impl TerminalUi {
                 self.app.connection_info = None;
                 self.app.rename_tab = None;
                 self.app.share_address = None;
-                #[cfg(unix)]
                 { self.app.rex_picker = None; }
                 self.menu = None;
                 self.focus.focus(window, cx);
@@ -2597,7 +2614,6 @@ impl Render for TerminalUi {
                     this.menu = None;
                 }))
             });
-        #[cfg(unix)]
         let menu = menu.child(self.menu_button("rex-local", "Rex", cx, |this,_,_| {
             this.app.begin_rex();
             this.menu = None;
@@ -3560,7 +3576,6 @@ impl Render for TerminalUi {
         if self.app.connection_info.is_some() {
             root = root.child(self.connection_info_panel(window, cx));
         }
-        #[cfg(unix)]
         if self.app.rex_picker_open() {
             root = root.child(self.rex_panel(window,cx));
         }

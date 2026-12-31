@@ -1,5 +1,8 @@
-//! Native local Rex client. The endpoint is deliberately Unix-only in phase 1;
-//! the control/data protocol is separated from the connection factory.
+//! Native Rex client. Local Unix and explicit remote HTTP(S) endpoints share
+//! the same control/data protocol and terminal renderer.
+mod endpoint;
+pub use endpoint::Endpoint;
+use endpoint::{Socket, socket};
 mod inspect;
 pub mod snapshot;
 pub use inspect::{BlockState, Inspection, Preview};
@@ -11,28 +14,19 @@ use futures_util::{SinkExt, StreamExt};
 use portable_pty::PtySize;
 use serde_json::{Value, json};
 use std::{
-    collections::HashSet,
     io::{self, Write},
-    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
-use tokio::{
-    net::UnixStream,
-    sync::{mpsc, watch},
-};
-use tokio_tungstenite::{
-    WebSocketStream,
-    tungstenite::{Message, client::IntoClientRequest},
-};
+use tokio::sync::{mpsc, watch};
+use tokio_tungstenite::tungstenite::Message;
 
 const CONTROL: &str = "rex.control.v1";
 const DATA: &str = "rex.data.terminal.v1";
 const TIMEOUT: Duration = Duration::from_secs(10);
-type Socket = WebSocketStream<UnixStream>;
 
 #[derive(Clone, Debug)]
 pub struct Target {
-    pub socket: PathBuf,
+    pub endpoint: Endpoint,
     pub session: String,
     pub block: String,
     pub label: String,
@@ -47,7 +41,9 @@ pub struct Target {
 }
 impl Target {
     pub fn same_block(&self, other: &Self) -> bool {
-        self.socket == other.socket && self.session == other.session && self.block == other.block
+        self.endpoint == other.endpoint
+            && self.session == other.session
+            && self.block == other.block
     }
     pub fn display_label(&self) -> String {
         let title = self.title.as_deref().filter(|s| !s.is_empty());
@@ -70,7 +66,7 @@ impl Target {
 }
 #[derive(Clone)]
 pub struct Choices {
-    pub socket: PathBuf,
+    pub endpoint: Endpoint,
     pub targets: Vec<Target>,
 }
 struct ListJob {
@@ -86,6 +82,7 @@ pub struct Picker {
     pub result: Option<Result<Choices, String>>,
     pending: Option<ListJob>,
     explicit: Option<String>,
+    invalid_address: bool,
     next_refresh: Instant,
     pub selected: Option<Target>,
     inspector: Option<inspect::Inspector>,
@@ -94,18 +91,40 @@ pub struct Picker {
 }
 impl Picker {
     pub fn start(explicit: Option<String>) -> Self {
-        let mut picker = Self {
+        Self::new(explicit.or_else(|| std::env::var("REX_SERVER").ok().filter(|s| !s.is_empty())))
+    }
+    #[cfg(unix)]
+    pub fn local() -> Self {
+        Self::new(None)
+    }
+    pub fn remote(value: &str) -> Self {
+        match Endpoint::remote(value) {
+            Ok(endpoint) => Self::new(Some(endpoint.to_string())),
+            Err(error) => {
+                let mut picker = Self::empty(None);
+                picker.result = Some(Err(error.to_string()));
+                picker.invalid_address = true;
+                picker
+            }
+        }
+    }
+    fn new(explicit: Option<String>) -> Self {
+        let mut picker = Self::empty(explicit);
+        picker.refresh();
+        picker
+    }
+    fn empty(explicit: Option<String>) -> Self {
+        Self {
             result: None,
             pending: None,
             explicit,
+            invalid_address: false,
             next_refresh: Instant::now(),
             selected: None,
             inspector: None,
             inspection: Inspection::default(),
             refresh_error: None,
-        };
-        picker.refresh();
-        picker
+        }
     }
     pub fn refreshing(&self) -> bool {
         self.pending.is_some()
@@ -119,7 +138,7 @@ impl Picker {
         self.refresh();
     }
     pub fn refresh(&mut self) {
-        if self.pending.is_some() {
+        if self.pending.is_some() || self.invalid_address {
             return;
         }
         let (tx, rx) = std::sync::mpsc::channel();
@@ -178,9 +197,7 @@ impl Picker {
                         .and_then(|old| choices.targets.iter().find(|t| t.same_block(old)))
                         .or_else(|| choices.targets.first())
                         .cloned();
-                    if let Some(path) = choices.socket.to_str() {
-                        self.explicit = Some(path.to_owned());
-                    }
+                    self.explicit = Some(choices.endpoint.to_string());
                     self.result = Some(Ok(choices));
                     if let Some(target) = selected {
                         self.select(target);
@@ -223,29 +240,6 @@ fn runtime() -> Result<tokio::runtime::Runtime> {
         .build()?)
 }
 
-async fn socket(path: &Path, route: &str, protocol: &str) -> Result<Socket> {
-    tokio::time::timeout(TIMEOUT, async {
-        let stream = UnixStream::connect(path)
-            .await
-            .with_context(|| format!("Rex socket {}", path.display()))?;
-        let mut request = format!("ws://localhost{route}").into_client_request()?;
-        request
-            .headers_mut()
-            .insert("Sec-WebSocket-Protocol", protocol.parse()?);
-        let (socket, response) = tokio_tungstenite::client_async(request, stream).await?;
-        ensure!(
-            response
-                .headers()
-                .get("Sec-WebSocket-Protocol")
-                .and_then(|v| v.to_str().ok())
-                == Some(protocol),
-            "Rex rejected WebSocket subprotocol {protocol}"
-        );
-        Ok(socket)
-    })
-    .await
-    .context("Rex connection timed out")?
-}
 async fn next_json(ws: &mut Socket) -> Result<Value> {
     loop {
         match ws.next().await {
@@ -263,8 +257,8 @@ struct Control {
     sequence: u64,
 }
 impl Control {
-    async fn connect(path: &Path) -> Result<Self> {
-        let mut ws = socket(path, "/api/control", CONTROL).await?;
+    async fn connect(endpoint: &Endpoint) -> Result<Self> {
+        let mut ws = socket(endpoint, "/api/control", CONTROL).await?;
         ws.send(Message::Text(json!({"type":"hello","api_revision":11,"api_min_revision":10,
             "client":{"kind":"cli","name":"Tenimon","version":env!("CARGO_PKG_VERSION"),"platform":std::env::consts::OS}}).to_string().into())).await?;
         let reply = tokio::time::timeout(TIMEOUT, next_json(&mut ws))
@@ -309,93 +303,38 @@ impl Control {
         .with_context(|| format!("Rex {method} timed out"))?
     }
 }
-fn path_from(value: &str) -> Result<PathBuf> {
-    let path = if value.starts_with("unix://") {
-        // url's file URL API percent-decodes the same path semantics. Reject
-        // authorities to prevent accidental remote connections.
-        let tail = value.strip_prefix("unix://").unwrap();
-        ensure!(
-            tail.starts_with('/') && !tail.contains('?') && !tail.contains('#'),
-            "invalid Unix endpoint"
-        );
-        for part in tail.split('%').skip(1) {
-            ensure!(
-                part.len() >= 2 && part.as_bytes()[..2].iter().all(u8::is_ascii_hexdigit),
-                "invalid percent escape in socket"
-            );
-        }
-        url::Url::parse(&format!("file://{tail}"))?
-            .to_file_path()
-            .map_err(|_| anyhow::anyhow!("invalid Unix endpoint"))?
-    } else {
-        PathBuf::from(value)
-    };
-    ensure!(
-        path.is_absolute(),
-        "Rex phase 1 requires an absolute Unix socket path"
-    );
-    Ok(path)
-}
-async fn discover(explicit: Option<&str>) -> Result<(PathBuf, Control)> {
-    if let Some(value) = explicit
-        .map(str::to_owned)
-        .or_else(|| std::env::var("REX_SERVER").ok().filter(|s| !s.is_empty()))
+async fn discover(explicit: Option<&str>) -> Result<(Endpoint, Control)> {
+    if let Some(value) = explicit {
+        let endpoint = Endpoint::parse(value)?;
+        let ctrl = Control::connect(&endpoint).await?;
+        return Ok((endpoint, ctrl));
+    }
+    #[cfg(not(unix))]
+    bail!("Enter an HTTP(S) address of a remote Rex server.");
+    #[cfg(unix)]
     {
-        let path = path_from(&value)?;
-        let ctrl = Control::connect(&path).await?;
-        return Ok((path, ctrl));
-    }
-    let mut paths = Vec::new();
-    for (var, suffix) in [
-        ("REX_RUNTIME_DIR", "server.sock"),
-        ("XDG_RUNTIME_DIR", "rex/server.sock"),
-    ] {
-        if let Some(dir) = std::env::var_os(var).filter(|x| !x.is_empty()) {
-            paths.push(PathBuf::from(dir).join(suffix));
+        let mut found = Vec::new();
+        for endpoint in endpoint::local_candidates() {
+            if let Ok(Ok(ctrl)) =
+                tokio::time::timeout(Duration::from_secs(2), Control::connect(&endpoint)).await
+            {
+                found.push((endpoint, ctrl));
+            }
         }
-    }
-    #[cfg(target_os = "linux")]
-    paths.push(PathBuf::from(format!(
-        "/run/user/{}/rex/server.sock",
-        unsafe { libc::geteuid() }
-    )));
-    if let Some(home) = std::env::var_os("HOME") {
-        let home = PathBuf::from(home);
-        #[cfg(target_os = "macos")]
-        paths.push(home.join("Library/Application Support/rex/server.sock"));
-        paths.push(
-            std::env::var_os("XDG_STATE_HOME")
-                .filter(|s| !s.is_empty())
-                .map(PathBuf::from)
-                .unwrap_or_else(|| home.join(".local/state"))
-                .join("rex/run/server.sock"),
-        );
-    }
-    paths.push(PathBuf::from("/run/rex/server.sock"));
-    let mut seen = HashSet::new();
-    let mut found = Vec::new();
-    for path in paths {
-        let canonical = path.canonicalize().unwrap_or_else(|_| path.clone());
-        if !seen.insert(canonical) {
-            continue;
+        match found.len() {
+            0 => bail!(
+                "No local Rex server found. Start Rex, use --rex-socket, or enter a remote address."
+            ),
+            1 => Ok(found.pop().unwrap()),
+            _ => bail!(
+                "Multiple local Rex servers found. Select one with --rex-socket: {}",
+                found
+                    .iter()
+                    .map(|(endpoint, _)| endpoint.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
         }
-        if let Ok(Ok(ctrl)) =
-            tokio::time::timeout(Duration::from_secs(2), Control::connect(&path)).await
-        {
-            found.push((path, ctrl));
-        }
-    }
-    match found.len() {
-        0 => bail!("No local Rex server found. Start Rex or use --rex-socket /path/to/server.sock"),
-        1 => Ok(found.pop().unwrap()),
-        _ => bail!(
-            "Multiple local Rex servers found. Select one with --rex-socket: {}",
-            found
-                .iter()
-                .map(|(path, _)| path.display().to_string())
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
     }
 }
 fn array(v: &Value) -> &[Value] {
@@ -419,7 +358,7 @@ fn identity(v: &Value, key: &str) -> Result<String> {
     Ok(id.to_owned())
 }
 async fn browse(explicit: Option<&str>) -> Result<Choices> {
-    let (path, mut control) = discover(explicit).await?;
+    let (endpoint, mut control) = discover(explicit).await?;
     let sessions = control.call("session.list", json!({})).await?;
     let mut targets = Vec::new();
     for session in sessions["sessions"]
@@ -457,7 +396,7 @@ async fn browse(explicit: Option<&str>) -> Result<Choices> {
                 }
                 ensure!(targets.len() < 4096, "too many Rex terminal blocks");
                 let mut target = Target {
-                    socket: path.clone(),
+                    endpoint: endpoint.clone(),
                     session: id.clone(),
                     block: bid.clone(),
                     label: String::new(),
@@ -520,10 +459,7 @@ async fn browse(explicit: Option<&str>) -> Result<Choices> {
         result?;
         detach?;
     }
-    Ok(Choices {
-        socket: path,
-        targets,
-    })
+    Ok(Choices { endpoint, targets })
 }
 
 pub enum Output {
@@ -541,7 +477,7 @@ pub struct Client {
     desired: watch::Sender<PtySize>,
     stop: watch::Sender<bool>,
     pub title: String,
-    pub socket: PathBuf,
+    pub endpoint: Endpoint,
 }
 impl Client {
     pub fn start(target: Target, size: PtySize) -> (Self, mpsc::Receiver<Output>) {
@@ -550,7 +486,7 @@ impl Client {
         let (stop, shutdown) = watch::channel(false);
         let (out, reader) = mpsc::channel(32);
         let title = target.label.clone();
-        let socket = target.socket.clone();
+        let endpoint = target.endpoint.clone();
         std::thread::spawn(move || {
             let result = runtime()
                 .and_then(|rt| rt.block_on(run(target, rx, resize, shutdown, out.clone())));
@@ -567,7 +503,7 @@ impl Client {
                 desired,
                 stop,
                 title,
-                socket,
+                endpoint,
             },
             reader,
         )
@@ -606,7 +542,7 @@ impl Client {
     pub fn mouse(&self, report: &[u8]) -> io::Result<()> {
         let body = report
             .strip_prefix(b"\x1b[<")
-            .ok_or_else(|| io::Error::other("invalid local Rex mouse report"))?;
+            .ok_or_else(|| io::Error::other("invalid Rex mouse report"))?;
         let (&end, body) = body
             .split_last()
             .ok_or_else(|| io::Error::other("invalid Rex mouse report"))?;
@@ -698,7 +634,7 @@ async fn run(
     shutdown: watch::Receiver<bool>,
     out: mpsc::Sender<Output>,
 ) -> Result<()> {
-    let mut control = Control::connect(&target.socket).await?;
+    let mut control = Control::connect(&target.endpoint).await?;
     control
         .call("session.attach", json!({"session_id":target.session}))
         .await?;
@@ -716,7 +652,7 @@ async fn open_data(control: &mut Control, target: &Target) -> Result<(Socket, u6
             .context("missing Rex data ticket")?,
     )?;
     ensure!(decoded.len() == 16, "invalid Rex ticket length");
-    let mut data = socket(&target.socket, "/api/data", DATA).await?;
+    let mut data = socket(&target.endpoint, "/api/data", DATA).await?;
     let mut hello = vec![1];
     hello.extend(decoded);
     data.send(Message::Binary(hello.into())).await?;
