@@ -1,6 +1,8 @@
 //! Native local Rex client. The endpoint is deliberately Unix-only in phase 1;
 //! the control/data protocol is separated from the connection factory.
+mod inspect;
 pub mod snapshot;
+pub use inspect::{BlockState, Inspection, Preview};
 
 use super::wake_ui;
 use anyhow::{Context, Result, bail, ensure};
@@ -12,7 +14,7 @@ use std::{
     collections::HashSet,
     io::{self, Write},
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::{
     net::UnixStream,
@@ -34,48 +36,185 @@ pub struct Target {
     pub session: String,
     pub block: String,
     pub label: String,
+    pub session_label: String,
+    pub tab_label: String,
+    pub block_label: String,
+    pub creator: String,
+    pub flavor: String,
+    pub title: Option<String>,
+    pub state: BlockState,
+    pub tab_is_default: bool,
+}
+impl Target {
+    pub fn same_block(&self, other: &Self) -> bool {
+        self.socket == other.socket && self.session == other.session && self.block == other.block
+    }
+    pub fn display_label(&self) -> String {
+        let title = self.title.as_deref().filter(|s| !s.is_empty());
+        if self.tab_is_default
+            && let Some(title) = title
+        {
+            return format!("{title} / {}", self.block_label);
+        }
+        match title {
+            Some(title) if title != self.block_label && self.block_label != "shell" => {
+                format!("{} / {} · {title}", self.tab_label, self.block_label)
+            }
+            Some(title) => format!("{} / {title}", self.tab_label),
+            None => format!("{} / {}", self.tab_label, self.block_label),
+        }
+    }
+    fn refresh_title(&mut self) {
+        self.label = format!("{} / {}", self.session_label, self.display_label());
+    }
 }
 #[derive(Clone)]
 pub struct Choices {
     pub socket: PathBuf,
     pub targets: Vec<Target>,
 }
+struct ListJob {
+    rx: std::sync::mpsc::Receiver<Result<Choices, String>>,
+    cancel: watch::Sender<bool>,
+}
+impl Drop for ListJob {
+    fn drop(&mut self) {
+        let _ = self.cancel.send(true);
+    }
+}
 pub struct Picker {
     pub result: Option<Result<Choices, String>>,
-    pub pending: Option<std::sync::mpsc::Receiver<Result<Choices, String>>>,
+    pending: Option<ListJob>,
+    explicit: Option<String>,
+    next_refresh: Instant,
+    pub selected: Option<Target>,
+    inspector: Option<inspect::Inspector>,
+    pub inspection: Inspection,
+    pub refresh_error: Option<String>,
 }
 impl Picker {
     pub fn start(explicit: Option<String>) -> Self {
+        let mut picker = Self {
+            result: None,
+            pending: None,
+            explicit,
+            next_refresh: Instant::now(),
+            selected: None,
+            inspector: None,
+            inspection: Inspection::default(),
+            refresh_error: None,
+        };
+        picker.refresh();
+        picker
+    }
+    pub fn refreshing(&self) -> bool {
+        self.pending.is_some()
+    }
+    pub fn retry(&mut self) {
+        if let Some(target) = self.selected.clone() {
+            self.inspector = None;
+            self.selected = None;
+            self.select(target);
+        }
+        self.refresh();
+    }
+    pub fn refresh(&mut self) {
+        if self.pending.is_some() {
+            return;
+        }
         let (tx, rx) = std::sync::mpsc::channel();
+        let (cancel, mut stop) = watch::channel(false);
+        let explicit = self.explicit.clone();
         std::thread::spawn(move || {
             let result = runtime()
-                .and_then(|rt| rt.block_on(browse(explicit.as_deref())))
+                .and_then(|rt| {
+                    rt.block_on(async {
+                        tokio::select! {
+                            result = browse(explicit.as_deref()) => result,
+                            _ = stop.changed() => bail!("Rex browser cancelled"),
+                        }
+                    })
+                })
                 .map_err(|e| format!("{e:#}"));
             let _ = tx.send(result);
             wake_ui();
         });
-        Self {
-            result: None,
-            pending: Some(rx),
+        self.pending = Some(ListJob { rx, cancel });
+        self.next_refresh = Instant::now() + Duration::from_secs(5);
+        self.refresh_error = None;
+    }
+    pub fn select(&mut self, target: Target) {
+        if self
+            .selected
+            .as_ref()
+            .is_some_and(|old| old.same_block(&target))
+        {
+            self.selected = Some(target);
+            return;
         }
+        self.inspector = None;
+        self.inspection = Inspection::default();
+        self.inspector = Some(inspect::Inspector::start(target.clone()));
+        self.selected = Some(target);
     }
     pub fn poll(&mut self) -> bool {
-        let Some(rx) = &self.pending else {
-            return false;
-        };
-        match rx.try_recv() {
-            Ok(result) => {
-                self.result = Some(result);
-                self.pending = None;
-                true
+        let mut changed = false;
+        let result = self
+            .pending
+            .as_ref()
+            .and_then(|job| match job.rx.try_recv() {
+                Ok(result) => Some(result),
+                Err(std::sync::mpsc::TryRecvError::Empty) => None,
+                Err(_) => Some(Err("Rex browser worker ended".into())),
+            });
+        if let Some(result) = result {
+            self.pending = None;
+            self.next_refresh = Instant::now() + Duration::from_secs(5);
+            match result {
+                Ok(choices) => {
+                    let selected = self
+                        .selected
+                        .as_ref()
+                        .and_then(|old| choices.targets.iter().find(|t| t.same_block(old)))
+                        .or_else(|| choices.targets.first())
+                        .cloned();
+                    if let Some(path) = choices.socket.to_str() {
+                        self.explicit = Some(path.to_owned());
+                    }
+                    self.result = Some(Ok(choices));
+                    if let Some(target) = selected {
+                        self.select(target);
+                    } else {
+                        self.selected = None;
+                        self.inspector = None;
+                        self.inspection = Inspection::default();
+                    }
+                    self.refresh_error = None;
+                }
+                Err(error) => {
+                    if self.result.as_ref().is_some_and(Result::is_ok) {
+                        self.refresh_error = Some(error);
+                    } else {
+                        self.result = Some(Err(error));
+                    }
+                }
             }
-            Err(std::sync::mpsc::TryRecvError::Empty) => false,
-            Err(_) => {
-                self.result = Some(Err("Rex browser worker ended".into()));
-                self.pending = None;
-                true
+            changed = true;
+        }
+        if let Some(inspector) = self.inspector.as_mut() {
+            if let Some(update) = inspector.poll() {
+                self.inspection = update;
+                changed = true;
             }
         }
+        if self.pending.is_none()
+            && Instant::now() >= self.next_refresh
+            && self.result.as_ref().is_some_and(Result::is_ok)
+        {
+            self.refresh();
+            changed = true;
+        }
+        changed
     }
 }
 fn runtime() -> Result<tokio::runtime::Runtime> {
@@ -288,63 +427,98 @@ async fn browse(explicit: Option<&str>) -> Result<Choices> {
         .context("invalid Rex session.list response")?
     {
         let id = identity(session, "session_id")?;
-        // Browsing never focuses or takes a block. Dedicated temporary session
-        // attachments are released even when list_blocks fails.
         let attached = control
             .call("session.attach", json!({"session_id":id}))
             .await?;
-        let blocks = control
-            .call("session.list_blocks", json!({"session_id":id}))
-            .await;
+        // Browsing never changes focus, owns or resizes a block.
+        let result = async {
+            let blocks = control
+                .call("session.list_blocks", json!({"session_id":id}))
+                .await?;
+            let entries = blocks["blocks"]
+                .as_array()
+                .context("invalid Rex block list")?;
+            let start = targets.len();
+            let mut add = |block: &Value, tab: &str, tab_is_default: bool| -> Result<()> {
+                let bid = identity(block, "block_id")?;
+                let metadata = entries
+                    .iter()
+                    .find(|b| b["block_id"].as_str() == Some(bid.as_str()))
+                    .unwrap_or(block);
+                if !(metadata["creator_name"] == "com.superlogical.terminal"
+                    || metadata["flavor"]
+                        .as_str()
+                        .is_some_and(|s| s.starts_with("com.superlogical.terminal.")))
+                {
+                    return Ok(());
+                }
+                if targets[start..].iter().any(|t: &Target| t.block == bid) {
+                    return Ok(());
+                }
+                ensure!(targets.len() < 4096, "too many Rex terminal blocks");
+                let mut target = Target {
+                    socket: path.clone(),
+                    session: id.clone(),
+                    block: bid.clone(),
+                    label: String::new(),
+                    session_label: label(session, &id),
+                    tab_label: tab.to_owned(),
+                    block_label: label(metadata, &bid),
+                    creator: inspect::text(metadata, "creator_name").unwrap_or_default(),
+                    flavor: inspect::text(metadata, "flavor").unwrap_or_default(),
+                    title: None,
+                    state: BlockState::Unknown,
+                    tab_is_default,
+                };
+                target.refresh_title();
+                targets.push(target);
+                Ok(())
+            };
+            for window in array(&attached["view"]["windows"]) {
+                let window_id = window["window_id"].as_str().unwrap_or("Tab");
+                let tab = label(window, window_id);
+                let generated = window["label"].as_str().is_none_or(|s| {
+                    s.is_empty()
+                        || s.strip_prefix("Window ")
+                            .is_some_and(|suffix| suffix.len() == 8 && window_id.ends_with(suffix))
+                });
+                for layer in array(&window["layers"]) {
+                    for block in array(&layer["blocks"]) {
+                        add(block, &tab, generated)?;
+                    }
+                }
+            }
+            for block in entries {
+                if block["placement"] == "detached" {
+                    add(block, "Detached blocks", false)?;
+                }
+            }
+            // Bound list enrichment so large servers remain browsable.
+            for target in targets
+                .iter_mut()
+                .skip(start)
+                .take(128usize.saturating_sub(start))
+            {
+                if let Ok(reply) =
+                    inspect::block_call(&mut control, target, "title", json!({})).await
+                {
+                    target.title = inspect::text(&reply, "title");
+                }
+                if let Ok(reply) =
+                    inspect::block_call(&mut control, target, "program_status", json!({})).await
+                {
+                    target.state = inspect::status(&reply).0;
+                }
+                target.refresh_title();
+            }
+            Ok::<_, anyhow::Error>(())
+        }
+        .await;
         let detach = control
             .call("session.detach", json!({"session_id":id}))
             .await;
-        let blocks = blocks?;
+        result?;
         detach?;
-        let mut added = HashSet::new();
-        let mut add = |block: &Value, tab: &str| -> Result<()> {
-            let bid = identity(block, "block_id")?;
-            let metadata = array(&blocks["blocks"])
-                .iter()
-                .find(|b| b["block_id"].as_str() == Some(bid.as_str()))
-                .unwrap_or(block);
-            if !(metadata["creator_name"] == "com.superlogical.terminal"
-                || metadata["flavor"]
-                    .as_str()
-                    .is_some_and(|s| s.starts_with("com.superlogical.terminal.")))
-            {
-                return Ok(());
-            }
-            if !added.insert(bid.clone()) {
-                return Ok(());
-            }
-            ensure!(targets.len() < 4096, "too many Rex terminal blocks");
-            targets.push(Target {
-                socket: path.clone(),
-                session: id.clone(),
-                block: bid.clone(),
-                label: format!(
-                    "{} / {} / {}",
-                    label(session, &id),
-                    tab,
-                    label(metadata, &bid)
-                ),
-            });
-            Ok(())
-        };
-        for window in array(&attached["view"]["windows"]) {
-            let tab = label(window, window["window_id"].as_str().unwrap_or("Tab"));
-            for layer in array(&window["layers"]) {
-                for block in array(&layer["blocks"]) {
-                    add(block, &tab)?;
-                }
-            }
-        }
-        for block in array(&blocks["blocks"]) {
-            if block["placement"] == "detached" {
-                add(block, "Detached")?;
-            }
-        }
     }
     Ok(Choices {
         socket: path,
@@ -534,14 +708,7 @@ async fn run(
         .await;
     result.and(detach.map(|_| ()))
 }
-async fn attached(
-    control: &mut Control,
-    target: &Target,
-    mut rx: mpsc::Receiver<Command>,
-    mut resize: watch::Receiver<PtySize>,
-    mut shutdown: watch::Receiver<bool>,
-    out: mpsc::Sender<Output>,
-) -> Result<()> {
+async fn open_data(control: &mut Control, target: &Target) -> Result<(Socket, u64)> {
     let ticket=control.call("data.connect",json!({"session_id":target.session,"block_id":target.block,"data_ref_id":"terminal","subprotocol":DATA})).await?;
     let decoded = URL_SAFE_NO_PAD.decode(
         ticket["ticket"]
@@ -560,6 +727,17 @@ async fn attached(
     );
     let nonce = u64::from_le_bytes(welcome[24..32].try_into()?);
     ensure!(nonce != 0, "invalid Rex channel nonce");
+    Ok((data, nonce))
+}
+async fn attached(
+    control: &mut Control,
+    target: &Target,
+    mut rx: mpsc::Receiver<Command>,
+    mut resize: watch::Receiver<PtySize>,
+    mut shutdown: watch::Receiver<bool>,
+    out: mpsc::Sender<Output>,
+) -> Result<()> {
+    let (mut data, nonce) = open_data(control, target).await?;
     let mut framer = snapshot::Framer::default();
     let (snapshot, tail) = tokio::select! {
         r=tokio::time::timeout(Duration::from_secs(30),async{
@@ -637,6 +815,13 @@ impl Metadata {
         }
     }
     async fn feed(&mut self, bytes: &[u8], tx: &mpsc::Sender<Output>) -> Result<()> {
+        for part in self.parts(bytes)? {
+            send(tx, part).await?;
+        }
+        Ok(())
+    }
+    fn parts(&mut self, bytes: &[u8]) -> Result<Vec<Output>> {
+        let mut output = Vec::new();
         let mut plain = Vec::new();
         for &b in bytes {
             if let Some(record) = &mut self.record {
@@ -646,22 +831,18 @@ impl Metadata {
                     let value: Value = serde_json::from_slice(&record[..record.len() - 2])?;
                     self.record = None;
                     if !plain.is_empty() {
-                        send(tx, Output::Bytes(std::mem::take(&mut plain))).await?;
+                        output.push(Output::Bytes(std::mem::take(&mut plain)));
                     }
                     if value["type"] == "resize" {
                         let dim = |key: &str| min_dim(&value, key);
                         let (cols, rows) = (dim("cols")?, dim("rows")?);
                         ensure!(cols >= 2, "Rex grid too narrow");
-                        send(
-                            tx,
-                            Output::Resize(PtySize {
-                                cols,
-                                rows,
-                                pixel_width: 0,
-                                pixel_height: 0,
-                            }),
-                        )
-                        .await?;
+                        output.push(Output::Resize(PtySize {
+                            cols,
+                            rows,
+                            pixel_width: 0,
+                            pixel_height: 0,
+                        }));
                     }
                 }
                 continue;
@@ -681,9 +862,9 @@ impl Metadata {
             }
         }
         if !plain.is_empty() {
-            send(tx, Output::Bytes(plain)).await?;
+            output.push(Output::Bytes(plain));
         }
-        Ok(())
+        Ok(output)
     }
 }
 fn min_dim(v: &Value, key: &str) -> Result<u16> {

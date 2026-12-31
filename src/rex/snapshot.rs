@@ -2,8 +2,9 @@
 //! Wire layout: https://github.com/ghostty-org/ghostty/blob/main/src/terminal/snapshot/snapshot.ksy
 //! Preserve cells directly (including wide spacers and combining characters),
 //! rather than interpreting the binary snapshot as a VT stream.
-use super::super::{Listener, Size, Term};
+use super::super::{Size, Term};
 use alacritty_terminal::{
+    event::EventListener,
     grid::{Cursor, Dimensions, Grid},
     index::{Column, Line, Point},
     term::cell::{Cell, Flags, Hyperlink},
@@ -392,7 +393,11 @@ impl Snapshot {
 
     /// Import primary and active alternate screens into the existing terminal.
     /// Return synthetic mode sequences separately for Tenimon's mouse tracker.
-    pub fn restore(&mut self, term: &mut Term<Listener>, parser: &mut Processor) -> Vec<u8> {
+    pub fn restore<T: EventListener>(
+        &mut self,
+        term: &mut Term<T>,
+        parser: &mut Processor,
+    ) -> Vec<u8> {
         term.resize(self.size);
         let primary = self.screens[0].take().expect("validated primary");
         let primary_metadata = restore_grid(term.grid_mut(), primary, self.size, true);

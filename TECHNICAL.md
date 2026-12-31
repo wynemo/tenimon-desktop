@@ -15,8 +15,10 @@ Rust 原生终端，Windows / macOS 使用 GPUI 0.3.0，Linux 保留原有 egui 
 ### 本地 Rex 会话（第一阶段）
 
 macOS / Linux 可通过顶部 **Rex** 按钮连接已经运行的本机 Rex Server。在列表中选择
-session / tab / terminal block 后，Tenimon 打开原生终端标签；关闭标签只解除连接，
-不会结束 Rex 中的程序。连接选择优先使用明确路径，其次使用 `REX_SERVER`，最后探测
+session / tab / terminal block 后，可查看实际终端标题、工作目录、前台进程、尺寸、
+程序状态与只读实时彩色文本预览。点击 Attach 才取得 block 所有权并打开原生终端标签；
+关闭标签只解除连接，不会结束 Rex 中的程序。列表及详情定期刷新，预览使用独立的数据流，
+不移动焦点、不改变原 block 大小、不把终端查询响应发送给服务器。连接选择优先使用明确路径，其次使用 `REX_SERVER`，最后探测
 本机标准 Unix socket 路径；探测到多个可用服务器时要求明确选择。
 
 ```sh

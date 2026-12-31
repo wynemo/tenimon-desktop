@@ -1394,32 +1394,87 @@ impl eframe::App for TerminalApp {
         #[cfg(unix)]
         if let Some(picker) = &self.rex_picker {
             let mut selected = None;
+            let mut attached = None;
             let mut refresh = false;
             let mut close = false;
             let modal = egui::Modal::new(egui::Id::new("rex-picker")).show(ctx, |ui| {
+                ui.set_width((ctx.content_rect().width()-48.).clamp(200., 900.));
                 ui.heading("Connect to local Rex");
-                ui.label("Session / Tab / Block");
                 match &picker.result {
                     None => { ui.label("Discovering Rex sessions…"); }
                     Some(Err(error)) => { ui.colored_label(self.theme.palette(1),error); }
                     Some(Ok(choices)) => {
-                        ui.label(choices.socket.display().to_string());
-                        egui::ScrollArea::vertical().max_height(400.).show(ui, |ui| {
-                            if choices.targets.is_empty() {ui.label("No terminal blocks found.");}
-                            for target in &choices.targets {
-                                if ui.button(&target.label).clicked() { selected=Some(target.clone()); }
-                            }
+                        ui.small(choices.socket.display().to_string());
+                        ui.columns(2, |cols|{
+                            cols[0].label("Sessions / Tabs / Blocks");
+                            egui::ScrollArea::vertical().id_salt("rex-targets").max_height(490.).show(&mut cols[0], |ui| {
+                                if choices.targets.is_empty() {ui.label("No terminal blocks found.");}
+                                let mut session = None;
+                                for target in &choices.targets {
+                                    if session != Some(target.session.as_str()) {
+                                        session=Some(target.session.as_str());
+                                        let state=choices.targets.iter().filter(|t|t.session==target.session).map(|t|t.state).max().unwrap_or_default();
+                                        ui.strong(format!("{} {}",state.badge(),target.session_label));
+                                    }
+                                    let active=picker.selected.as_ref().is_some_and(|old|old.same_block(target));
+                                    if ui.selectable_label(active,format!("{} {}",target.state.badge(),target.display_label())).clicked(){
+                                        selected=Some(target.clone());
+                                    }
+                                }
+                            });
+                            let ui=&mut cols[1];
+                            if let Some(target)=&picker.selected {
+                                let info=&picker.inspection.info;
+                                let state=if info.loaded{info.state}else{target.state};
+                                ui.strong("Block information");
+                                ui.label(format!("{} {}",state.badge(),info.title.as_deref().or(target.title.as_deref()).unwrap_or(&target.block_label)));
+                                ui.small(format!("Label: {} · Type: {}",target.block_label,target.creator));
+                                ui.small(format!("Flavor: {}",target.flavor));
+                                ui.small(format!("Directory: {}",info.cwd.as_deref().unwrap_or("—")));
+                                ui.small(format!("Process: {}  Size: {}",info.foreground.as_deref().unwrap_or("—"),info.size.as_deref().unwrap_or("—")));
+                                ui.label(format!("Status: {}",state.name()));
+                                for record in &info.records {ui.small(&record.summary);}
+                                if let Some(error)=&info.error{ui.small(error);}
+                                ui.separator();
+                                ui.label("Live terminal preview (read-only)");
+                                egui::ScrollArea::both().id_salt("rex-preview").max_height(300.).show(ui,|ui|{
+                                    match &picker.inspection.preview{
+                                        rex::Preview::Loading=>{ui.label("Loading terminal preview…");}
+                                        rex::Preview::Error(error)=>{ui.label(error);}
+                                        rex::Preview::Ready(frame)=>{
+                                            if frame.cropped{ui.small("Preview clipped to 180 × 60 cells");}
+                                            for line in &frame.lines{
+                                                let mut job=egui::text::LayoutJob::default();
+                                                job.wrap.max_width=f32::INFINITY;
+                                                for span in line{
+                                                    let (fg,bg)=terminal_colors(&span.style,self.theme);
+                                                    job.append(&span.text,0.,egui::TextFormat{
+                                                        font_id:egui::FontId::monospace(10.),
+                                                        color:fg,background:bg,..Default::default()
+                                                    });
+                                                }
+                                                ui.add(egui::Label::new(job).wrap_mode(egui::TextWrapMode::Extend));
+                                            }
+                                        }
+                                    }
+                                });
+                            }else{ui.label("Select a terminal block to inspect.");}
                         });
                     }
                 }
+                if let Some(error)=&picker.refresh_error{ui.small(format!("Refresh failed: {error}"));}
                 ui.horizontal(|ui| {
-                    refresh=ui.button("Refresh").clicked();
+                    refresh=ui.add_enabled(!picker.refreshing(),egui::Button::new(if picker.refreshing(){"Refreshing…"}else{"Refresh"})).clicked();
                     close=ui.button(tr("Close")).clicked();
+                    if let Some(target)=&picker.selected{if ui.button("Attach").clicked(){attached=Some(target.clone());}}
                 });
             });
-            if let Some(target) = selected { self.connect_rex(target); }
-            else if refresh { self.begin_rex(); }
+            if let Some(target) = attached { self.connect_rex(target); }
             else if close || modal.should_close() { self.rex_picker=None; }
+            else if let Some(picker)=&mut self.rex_picker{
+                if let Some(target)=selected{picker.select(target);}
+                if refresh{picker.retry();}
+            }
         }
         let modal_open = self.rename_tab.is_some() || self.share_address.is_some() || self.connection_info.is_some() || self.rex_picker_open();
         let mut select_share = None;
