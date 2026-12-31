@@ -15,6 +15,7 @@ use portable_pty::PtySize;
 use serde_json::{Value, json};
 use std::{
     io::{self, Write},
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use tokio::sync::{mpsc, watch};
@@ -23,6 +24,42 @@ use tokio_tungstenite::tungstenite::Message;
 const CONTROL: &str = "rex.control.v1";
 const DATA: &str = "rex.data.terminal.v1";
 const TIMEOUT: Duration = Duration::from_secs(10);
+const HEARTBEAT: Duration = Duration::from_secs(15);
+
+#[derive(Debug)]
+struct Permanent(String);
+impl std::fmt::Display for Permanent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for Permanent {}
+
+#[derive(Debug)]
+struct RpcError {
+    method: String,
+    error: Value,
+}
+impl std::fmt::Display for RpcError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Rex {}: {}", self.method, self.error)
+    }
+}
+impl std::error::Error for RpcError {}
+impl RpcError {
+    fn target_or_permission_lost(&self) -> bool {
+        matches!(self.error["code"].as_str(),
+            Some("session_not_found" | "not_found" | "forbidden" | "unauthorized" | "permission_denied"))
+    }
+}
+fn permanent(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<Permanent>().is_some()
+        || error.downcast_ref::<RpcError>().is_some_and(|e| {
+            e.target_or_permission_lost()
+                || matches!(e.error["code"].as_str(),
+                    Some("bad_request" | "not_supported" | "method_not_found" | "refused"))
+        })
+}
 
 #[derive(Clone, Debug)]
 pub struct Target {
@@ -200,6 +237,12 @@ impl Picker {
                     self.explicit = Some(choices.endpoint.to_string());
                     self.result = Some(Ok(choices));
                     if let Some(target) = selected {
+                        // A successful list refresh can heal the dedicated
+                        // read-only detail/preview transport as well.
+                        if self.inspection.info.error.is_some() || matches!(self.inspection.preview, Preview::Error(_)) {
+                            self.inspector = None;
+                            self.selected = None;
+                        }
                         self.select(target);
                     } else {
                         self.selected = None;
@@ -259,18 +302,14 @@ struct Control {
 impl Control {
     async fn connect(endpoint: &Endpoint) -> Result<Self> {
         let mut ws = socket(endpoint, "/api/control", CONTROL).await?;
-        ws.send(Message::Text(json!({"type":"hello","api_revision":11,"api_min_revision":10,
-            "client":{"kind":"cli","name":"Tenimon","version":env!("CARGO_PKG_VERSION"),"platform":std::env::consts::OS}}).to_string().into())).await?;
-        let reply = tokio::time::timeout(TIMEOUT, next_json(&mut ws))
-            .await
-            .context("Rex HELLO timed out")??;
-        ensure!(
-            reply["type"] == "welcome"
-                && reply["api_revision"]
-                    .as_u64()
-                    .is_some_and(|r| (10..=11).contains(&r)),
-            "unsupported Rex API revision"
-        );
+        let reply = tokio::time::timeout(TIMEOUT, async {
+            ws.send(Message::Text(json!({"type":"hello","api_revision":11,"api_min_revision":10,
+                "client":{"kind":"cli","name":"Tenimon","version":env!("CARGO_PKG_VERSION"),"platform":std::env::consts::OS}}).to_string().into())).await?;
+            next_json(&mut ws).await
+        }).await.context("Rex HELLO timed out")??;
+        if reply["type"] != "welcome" || !reply["api_revision"].as_u64().is_some_and(|r| (10..=11).contains(&r)) {
+            return Err(Permanent("unsupported Rex API revision".into()).into());
+        }
         Ok(Self { ws, sequence: 0 })
     }
     async fn call(&mut self, method: &str, payload: Value) -> Result<Value> {
@@ -290,11 +329,9 @@ impl Control {
             loop {
                 let value = next_json(&mut self.ws).await?;
                 if value["type"] == "response" && value["id"] == id {
-                    ensure!(
-                        value.get("error").is_none_or(Value::is_null),
-                        "Rex {method}: {}",
-                        value["error"]
-                    );
+                    if let Some(error) = value.get("error").filter(|v| !v.is_null()) {
+                        return Err(RpcError { method: method.to_owned(), error: error.clone() }.into());
+                    }
                     return Ok(value["payload"].clone());
                 }
             }
@@ -467,13 +504,19 @@ pub enum Output {
     Bytes(Vec<u8>),
     Resize(PtySize),
     Status(String),
+    Ready { generation: u64, restored: bool },
 }
 enum Command {
     Input(String),
     Event(Value),
 }
+// A new bounded input queue belongs to each transport generation. Input
+// accepted by an old queue can never reach a replacement connection.
+type InputGate = Arc<Mutex<Option<(u64, mpsc::Sender<Command>)>>>;
+
 pub struct Client {
-    commands: mpsc::Sender<Command>,
+    commands: InputGate,
+    ready_generation: Option<u64>,
     desired: watch::Sender<PtySize>,
     stop: watch::Sender<bool>,
     pub title: String,
@@ -481,7 +524,8 @@ pub struct Client {
 }
 impl Client {
     pub fn start(target: Target, size: PtySize) -> (Self, mpsc::Receiver<Output>) {
-        let (commands, rx) = mpsc::channel(128);
+        let commands: InputGate = Arc::new(Mutex::new(None));
+        let worker_commands = commands.clone();
         let (desired, resize) = watch::channel(size);
         let (stop, shutdown) = watch::channel(false);
         let (out, reader) = mpsc::channel(32);
@@ -489,7 +533,7 @@ impl Client {
         let endpoint = target.endpoint.clone();
         std::thread::spawn(move || {
             let result = runtime()
-                .and_then(|rt| rt.block_on(run(target, rx, resize, shutdown, out.clone())));
+                .and_then(|rt| rt.block_on(run(target, worker_commands, resize, shutdown, out.clone())));
             let message = match result {
                 Ok(()) => "Rex detached".to_owned(),
                 Err(e) => format!("Rex disconnected: {e:#}"),
@@ -500,6 +544,7 @@ impl Client {
         (
             Self {
                 commands,
+                ready_generation: None,
                 desired,
                 stop,
                 title,
@@ -508,10 +553,20 @@ impl Client {
             reader,
         )
     }
+    pub fn mark_ready(&mut self, generation: u64) {
+        self.ready_generation = Some(generation);
+    }
+    pub fn generation(&self) -> Option<u64> {
+        let gate = self.commands.lock().unwrap();
+        gate.as_ref().and_then(|(generation, sender)| {
+            (self.ready_generation == Some(*generation) && !sender.is_closed()).then_some(*generation)
+        })
+    }
     fn enqueue(&self, cmd: Command) -> io::Result<()> {
-        self.commands
-            .try_send(cmd)
-            .map_err(|e| io::Error::other(format!("Rex input not sent: {e}")))
+        let gate = self.commands.lock().unwrap();
+        let (_, sender) = gate.as_ref().filter(|(generation, _)| self.ready_generation == Some(*generation))
+            .ok_or_else(|| io::Error::other("Rex reconnecting: input not sent"))?;
+        sender.try_send(cmd).map_err(|_| io::Error::other("Rex input not sent (connection closed or input queue full)"))
     }
     pub fn resize(&self, size: PtySize) {
         self.desired.send_if_modified(|cur| {
@@ -527,6 +582,7 @@ impl Client {
         });
     }
     pub fn close(&self) {
+        *self.commands.lock().unwrap() = None;
         let _ = self.stop.send(true);
     }
     pub fn focus(&self, focused: bool) -> io::Result<()> {
@@ -629,20 +685,81 @@ async fn next_binary(data: &mut Socket) -> Result<Vec<u8>> {
 }
 async fn run(
     target: Target,
-    rx: mpsc::Receiver<Command>,
-    resize: watch::Receiver<PtySize>,
-    shutdown: watch::Receiver<bool>,
+    commands: InputGate,
+    mut resize: watch::Receiver<PtySize>,
+    mut shutdown: watch::Receiver<bool>,
     out: mpsc::Sender<Output>,
 ) -> Result<()> {
-    let mut control = Control::connect(&target.endpoint).await?;
-    control
-        .call("session.attach", json!({"session_id":target.session}))
-        .await?;
-    let result = attached(&mut control, &target, rx, resize, shutdown, out).await;
-    let detach = control
-        .call("session.detach", json!({"session_id":target.session}))
-        .await;
-    result.and(detach.map(|_| ()))
+    let mut generation = 0u64;
+    let mut claimed = false;
+    let mut delay = Duration::from_secs(1);
+    send(&out, Output::Status("Rex connecting…".into())).await?;
+    loop {
+        if *shutdown.borrow() || out.is_closed() {
+            return Ok(());
+        }
+        generation += 1;
+        let started = Instant::now();
+        let result = connect_once(&target, &commands, &mut resize, &mut shutdown, &out, generation, &mut claimed).await;
+        // The entire previous control/data future is now dropped, including
+        // its receiver, partial RPC and VT frame. Discard all queued commands.
+        *commands.lock().unwrap() = None;
+        if *shutdown.borrow() || out.is_closed() {
+            return Ok(());
+        }
+        let error = match result {
+            Ok(()) => return Ok(()),
+            Err(error) => error,
+        };
+        if permanent(&error) {
+            return Err(error);
+        }
+        if started.elapsed() >= Duration::from_secs(60) {
+            delay = Duration::from_secs(1);
+        }
+        tracing::warn!(endpoint=%target.endpoint, error=%format!("{error:#}"), retry_s=delay.as_secs(), "Rex reconnecting");
+        send(&out, Output::Status(format!(
+            "Rex reconnecting in {}s: {error:#} (input not replayed)", delay.as_secs()
+        ))).await?;
+        tokio::select! {
+            _ = shutdown.changed() => return Ok(()),
+            _ = out.closed() => return Ok(()),
+            _ = tokio::time::sleep(delay) => {}
+        }
+        delay = (delay * 2).min(Duration::from_secs(30));
+    }
+}
+
+async fn connect_once(
+    target: &Target,
+    commands: &InputGate,
+    resize: &mut watch::Receiver<PtySize>,
+    shutdown: &mut watch::Receiver<bool>,
+    out: &mpsc::Sender<Output>,
+    generation: u64,
+    claimed: &mut bool,
+) -> Result<()> {
+    if *shutdown.borrow() { return Ok(()); }
+    let mut control = tokio::select! {
+        biased;
+        _ = shutdown.changed() => return Ok(()),
+        _ = out.closed() => return Ok(()),
+        result = Control::connect(&target.endpoint) => result?,
+    };
+    let result = tokio::select! {
+        biased;
+        _ = shutdown.changed() => Ok(()),
+        _ = out.closed() => Ok(()),
+        result = async {
+            control.call("session.attach", json!({"session_id":target.session})).await?;
+            attached(&mut control, target, commands, resize, out, generation, claimed).await
+        } => result,
+    };
+    *commands.lock().unwrap() = None;
+    // Do not send another RPC after a timed-out request. A bounded close
+    // releases this transport; a new connection obtains a fresh data ticket.
+    let _ = tokio::time::timeout(Duration::from_secs(1), control.ws.close(None)).await;
+    result
 }
 async fn open_data(control: &mut Control, target: &Target) -> Result<(Socket, u64)> {
     let ticket=control.call("data.connect",json!({"session_id":target.session,"block_id":target.block,"data_ref_id":"terminal","subprotocol":DATA})).await?;
@@ -655,8 +772,10 @@ async fn open_data(control: &mut Control, target: &Target) -> Result<(Socket, u6
     let mut data = socket(&target.endpoint, "/api/data", DATA).await?;
     let mut hello = vec![1];
     hello.extend(decoded);
-    data.send(Message::Binary(hello.into())).await?;
-    let welcome = tokio::time::timeout(TIMEOUT, next_binary(&mut data)).await??;
+    let welcome = tokio::time::timeout(TIMEOUT, async {
+        data.send(Message::Binary(hello.into())).await?;
+        next_binary(&mut data).await
+    }).await.context("Rex data HELLO timed out")??;
     ensure!(
         welcome.len() == 32 && welcome[0] == 0x81,
         "Rex data HELLO rejected"
@@ -668,58 +787,103 @@ async fn open_data(control: &mut Control, target: &Target) -> Result<(Socket, u6
 async fn attached(
     control: &mut Control,
     target: &Target,
-    mut rx: mpsc::Receiver<Command>,
-    mut resize: watch::Receiver<PtySize>,
-    mut shutdown: watch::Receiver<bool>,
-    out: mpsc::Sender<Output>,
+    commands: &InputGate,
+    resize: &mut watch::Receiver<PtySize>,
+    out: &mpsc::Sender<Output>,
+    generation: u64,
+    claimed: &mut bool,
 ) -> Result<()> {
     let (mut data, nonce) = open_data(control, target).await?;
     let mut framer = snapshot::Framer::default();
-    let (snapshot, tail) = tokio::select! {
-        r=tokio::time::timeout(Duration::from_secs(30),async{
-            loop{if let Some(s)=framer.push(&next_binary(&mut data).await?)?{break Ok::<_,anyhow::Error>(s);}}
-        })=>r.context("Rex snapshot timed out")??,
-        _=shutdown.changed()=>return Ok(()),
-    };
-    send(&out, Output::Snapshot(Box::new(snapshot))).await?;
-    let mut parser = Metadata::new(nonce);
-    parser.feed(&tail, &out).await?;
-    // Data reading remains independent of the single ordered RPC reader.
-    let mut data_task = tokio::spawn(async move {
+    let (snapshot, tail) = tokio::time::timeout(Duration::from_secs(30), async {
         loop {
-            let bytes = next_binary(&mut data).await?;
-            parser.feed(&bytes, &out).await?;
+            if let Some(s) = framer.push(&next_binary(&mut data).await?)? {
+                break Ok::<_, anyhow::Error>(s);
+            }
         }
-        #[allow(unreachable_code)]
-        Ok::<(), anyhow::Error>(())
-    });
-    let result=async{
-        if *shutdown.borrow(){return Ok(());}
-        control.call("session.own_block",json!({"session_id":target.session,"block_ids":[target.block],"mode":"take"})).await?;
-        let initial=*resize.borrow_and_update();
-        resize_block(control,target,initial).await?;
-        loop{
-            tokio::select!{
-                _=shutdown.changed()=>return Ok(()),
-                result=&mut data_task=>return result.context("Rex data worker ended")?,
-                event=next_json(&mut control.ws)=>{event?;},
-                changed=resize.changed()=>{
-                    changed?;
-                    let size=*resize.borrow_and_update();
-                    resize_block(control,target,size).await?;
+    }).await.context("Rex snapshot timed out")??;
+    send(out, Output::Snapshot(Box::new(snapshot))).await?;
+    let mut parser = Metadata::new(nonce);
+    parser.feed(&tail, out).await?;
+
+    let (sender, mut rx) = mpsc::channel(128);
+    // Both loops are futures owned by this attempt, not detached tasks.
+    // If either fails, the other is cancelled before another snapshot arrives.
+    let control_loop = async {
+        // Only the original explicit Attach takes ownership. Reconnection
+        // requests it without stealing from a client that took over meanwhile.
+        let mode = if *claimed { "request" } else { "take" };
+        *claimed = true;
+        control.call("session.own_block", json!({"session_id":target.session,"block_ids":[target.block],"mode":mode})).await?;
+        let initial = *resize.borrow_and_update();
+        resize_block(control, target, initial).await?;
+        *commands.lock().unwrap() = Some((generation, sender));
+        send(out, Output::Ready { generation, restored: generation > 1 }).await?;
+        let mut heartbeat = tokio::time::interval_at(tokio::time::Instant::now() + HEARTBEAT, HEARTBEAT);
+        heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                // Idle RPC health check also catches half-open control sockets.
+                _ = heartbeat.tick() => {
+                    control.call("server.version", json!({})).await?;
                 }
-                command=rx.recv()=>{
-                    let Some(command)=command else{return Ok(())};
-                    match command{
-                        Command::Input(text)=>{control.call("com.superlogical.terminal.write",json!({"session_id":target.session,"block_id":target.block,"args":{"data":text}})).await?;}
-                        Command::Event(event)=>{control.call("block.event",json!({"session_id":target.session,"block_id":target.block,"event":event})).await?;}
+                event = next_json(&mut control.ws) => { event?; }
+                changed = resize.changed() => {
+                    changed?;
+                    let size = *resize.borrow_and_update();
+                    resize_block(control, target, size).await?;
+                }
+                command = rx.recv() => {
+                    let Some(command) = command else { return Ok(()) };
+                    let result = match command {
+                        Command::Input(text) => control.call("com.superlogical.terminal.write", json!({"session_id":target.session,"block_id":target.block,"args":{"data":text}})).await,
+                        Command::Event(event) => control.call("block.event", json!({"session_id":target.session,"block_id":target.block,"event":event})).await,
+                    };
+                    if let Err(error) = result {
+                        // A negative RPC response is not a disconnected socket.
+                        // A missing response, however, is delivery-ambiguous:
+                        // reconnect and never replay the operation.
+                        if error.downcast_ref::<RpcError>().is_some_and(|e| !e.target_or_permission_lost()) {
+                            send(out, Output::Status(format!("Rex input rejected: {error:#}"))).await?;
+                        } else {
+                            return Err(error);
+                        }
                     }
                 }
             }
         }
-    }.await;
-    data_task.abort();
-    result
+    };
+    tokio::select! {
+        result = control_loop => result,
+        result = data_loop(&mut data, &mut parser, out) => result,
+    }
+}
+
+async fn data_loop(data: &mut Socket, parser: &mut Metadata, out: &mpsc::Sender<Output>) -> Result<()> {
+    let mut heartbeat = tokio::time::interval_at(tokio::time::Instant::now() + HEARTBEAT, HEARTBEAT);
+    heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut waiting = false;
+    loop {
+        tokio::select! {
+            _ = heartbeat.tick() => {
+                ensure!(!waiting, "Rex data heartbeat timed out");
+                tokio::time::timeout(TIMEOUT, data.send(Message::Ping(b"tenimon".to_vec().into()))).await??;
+                waiting = true;
+            }
+            frame = data.next() => {
+                match frame {
+                    Some(Ok(Message::Binary(bytes))) => parser.feed(&bytes, out).await?,
+                    Some(Ok(Message::Ping(_))) => tokio::time::timeout(TIMEOUT, data.flush()).await??,
+                    Some(Ok(Message::Pong(bytes))) => {
+                        if bytes.as_ref() == b"tenimon" { waiting = false; }
+                    }
+                    Some(Ok(Message::Close(_))) | None => bail!("Rex data stream closed"),
+                    Some(Ok(_)) => bail!("unexpected Rex data message"),
+                    Some(Err(error)) => return Err(error.into()),
+                }
+            }
+        }
+    }
 }
 async fn resize_block(ctrl: &mut Control, target: &Target, size: PtySize) -> Result<()> {
     let mut args = json!({"columns":size.cols,"rows":size.rows});

@@ -181,6 +181,7 @@ struct TerminalSession {
     paste_result: mpsc::Receiver<Result<PasteResult>>,
     paste_sender: mpsc::Sender<Result<PasteResult>>,
     paste_busy: bool,
+    paste_rex_generation: Option<u64>,
     ime_preedit: String,
     // Last pointer position relative to this pane, retained across layout changes.
     ime_pointer: Option<[f32; 2]>,
@@ -447,6 +448,7 @@ impl TerminalSession {
             paste_result,
             paste_sender,
             paste_busy: false,
+            paste_rex_generation: None,
             ime_preedit: String::new(),
             ime_pointer: None,
             mouse_button: None,
@@ -656,6 +658,13 @@ impl TerminalSession {
         }
         if self.paste_busy {
             return;
+        }
+        if let TerminalTransport::Rex(client) = &self.transport {
+            self.paste_rex_generation = client.generation();
+            if self.paste_rex_generation.is_none() {
+                self.status = "Rex reconnecting: paste not sent".into();
+                return;
+            }
         }
         self.paste_busy = true;
         self.status = "Reading clipboard / uploading image…".into();
@@ -878,8 +887,28 @@ impl TerminalSession {
                 match event {
                     rex::Output::Snapshot(mut snapshot) => {
                         self.size = snapshot.size;
+                        // A snapshot is authoritative, not an incremental update.
+                        // Recreate both screens and the VT/Kitty parsers so an
+                        // interrupted APC, alternate screen or image cannot
+                        // leak from the previous stream into the new one.
+                        let (tx, events) = mpsc::channel();
+                        let mut config = Config::default();
+                        config.default_cursor_style.blinking = true;
+                        config.kitty_keyboard = true;
+                        self.term = Term::new(config, &self.size, Listener(tx));
+                        self.events = events;
                         self.parser = Processor::new();
+                        let mut graphics = kitty::Graphics::new(self.graphics.enabled, self.repaint.clone());
+                        graphics.image_codec = self.graphics.image_codec;
+                        graphics.set_cell(self.graphics.cell, self.graphics.pixel_scale(), self.size.cols, self.size.rows);
+                        self.graphics = graphics;
                         self.mouse_modes = mouse::MouseModes::default();
+                        self.mouse_wheel = mouse::Wheel::default();
+                        self.mouse_button = None;
+                        self.selecting = false;
+                        // Preserve the last explicitly sent focus state: a
+                        // focus event that timed out must not be replayed.
+                        self.pending_clipboard = None;
                         let modes = snapshot.restore(&mut self.term, &mut self.parser);
                         self.mouse_modes.observe(&modes);
                         let title: String = snapshot.title.chars().filter(|c| !c.is_control()).take(160).collect();
@@ -891,8 +920,8 @@ impl TerminalSession {
                             });
                         self.reported_directory = Some(if self.is_remote_rex() { None } else { cwd });
                         self.status = if snapshot.skipped_images {
-                            "Rex attached (existing snapshot images are not imported)".into()
-                        } else { "Rex attached".into() };
+                            "Rex restoring (existing snapshot images are not imported)".into()
+                        } else { "Rex restoring".into() };
                         self.mouse_modes.observe(&snapshot.continuation);
                         self.graphics.feed(&snapshot.continuation);
                         self.graphics.advance(&mut self.parser, &mut self.term);
@@ -902,6 +931,16 @@ impl TerminalSession {
                         self.term.resize(self.size);
                     }
                     rex::Output::Status(status) => self.status = status,
+                    rex::Output::Ready { generation, restored } => {
+                        if let TerminalTransport::Rex(client) = &mut self.transport {
+                            client.mark_ready(generation);
+                            if client.generation().is_some() {
+                                let images = self.status.contains("existing snapshot images");
+                                self.status = format!("Rex {}{}", if restored { "reconnected" } else { "attached" },
+                                    if images { " (existing snapshot images are not imported)" } else { "" });
+                            }
+                        }
+                    }
                     rex::Output::Bytes(_) => unreachable!(),
                 }
                 self.output_revision = self.output_revision.wrapping_add(1);
@@ -1089,7 +1128,14 @@ impl TerminalSession {
         }
         if let Ok(result) = self.paste_result.try_recv() {
             self.paste_busy = false;
+            let stale_rex_paste = if let TerminalTransport::Rex(client) = &self.transport {
+                let generation = self.paste_rex_generation.take();
+                generation.is_none() || generation != client.generation()
+            } else { false };
             match result {
+                Ok(_) if stale_rex_paste => {
+                    self.status = "Rex connection changed; paste not sent".into();
+                }
                 Ok(result) => {
                     let group = self.foreground_group();
                     if result.image_group.is_some_and(|expected| expected != group)
@@ -1100,12 +1146,19 @@ impl TerminalSession {
                         self.status =
                             "Session changed during image upload; path was not pasted".into();
                     } else {
-                        self.paste_text(&result.text);
-                        self.status = if result.target.is_some() {
-                            "Uploaded image and pasted remote path".into()
+                        if let TerminalTransport::Rex(client) = &self.transport {
+                            self.status = match client.paste(&result.text) {
+                                Ok(()) => "Rex paste queued".into(),
+                                Err(error) => error.to_string(),
+                            };
                         } else {
-                            "Pasted".into()
-                        };
+                            self.paste_text(&result.text);
+                            self.status = if result.target.is_some() {
+                                "Uploaded image and pasted remote path".into()
+                            } else {
+                                "Pasted".into()
+                            };
+                        }
                     }
                 }
                 Err(error) => {
@@ -1386,7 +1439,12 @@ impl TerminalApp {
             for (pane_index, pane) in tab.panes.iter_mut().enumerate() {
                 if let TerminalTransport::Rex(client) = &pane.transport {
                     let focused = window_focused && tab_index == self.active && pane_index == tab.active;
-                    // The server decides whether DEC focus reports are needed.
+                    // Avoid unnecessary block.event RPCs while focus reporting
+                    // is disabled; don't replay the previous focus notification.
+                    if !pane.term.mode().contains(TermMode::FOCUS_IN_OUT) {
+                        pane.reported_focus = None;
+                        continue;
+                    }
                     if pane.reported_focus != Some(focused) && client.focus(focused).is_ok() {
                         pane.reported_focus=Some(focused);
                     }

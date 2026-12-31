@@ -184,12 +184,17 @@ async fn stream(endpoint: &Endpoint, route: &str) -> Result<(Box<dyn Io>, String
                 .with_no_client_auth();
                 let server_name = rustls::pki_types::ServerName::try_from(host.to_owned())
                     .context("Invalid Rex TLS server name")?;
-                Box::new(
-                    tokio_rustls::TlsConnector::from(Arc::new(config))
-                        .connect(server_name, stream)
-                        .await
-                        .context("Rex HTTPS certificate or TLS handshake failed")?,
-                )
+                let tls = tokio_rustls::TlsConnector::from(Arc::new(config))
+                    .connect(server_name, stream)
+                    .await;
+                match tls {
+                    Ok(stream) => Box::new(stream),
+                    Err(error) if error.get_ref().and_then(|e| e.downcast_ref::<rustls::Error>())
+                        .is_some_and(|e| matches!(e, rustls::Error::InvalidCertificate(_))) => {
+                        return Err(super::Permanent(format!("Rex HTTPS certificate validation failed: {error}")).into());
+                    }
+                    Err(error) => return Err(error).context("Rex HTTPS handshake failed"),
+                }
             } else {
                 Box::new(stream)
             };
@@ -212,14 +217,18 @@ pub async fn socket(endpoint: &Endpoint, route: &str, protocol: &str) -> Result<
             Err(Error::Http(response)) => {
                 let status = response.status();
                 if status.as_u16() == 401 || status.as_u16() == 403 {
-                    bail!("Rex server denied access ({status}); check the server's Tailscale identity and access policy");
+                    return Err(super::Permanent(format!("Rex server denied access ({status}); check the server's Tailscale identity and access policy")).into());
+                }
+                if status.is_client_error() && status.as_u16() != 408 && status.as_u16() != 429 {
+                    return Err(super::Permanent(format!("Rex WebSocket upgrade refused ({status})")).into());
                 }
                 bail!("Rex WebSocket upgrade refused ({status})");
             }
             other => other?,
         };
-        ensure!(response.headers().get("Sec-WebSocket-Protocol").and_then(|v| v.to_str().ok()) == Some(protocol),
-            "Rex rejected WebSocket subprotocol {protocol}");
+        if response.headers().get("Sec-WebSocket-Protocol").and_then(|v| v.to_str().ok()) != Some(protocol) {
+            return Err(super::Permanent(format!("Rex rejected WebSocket subprotocol {protocol}")).into());
+        }
         Ok(socket)
     }).await.context("Rex connection timed out")?
 }
