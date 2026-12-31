@@ -1825,6 +1825,7 @@ impl TerminalUi {
             let pane = &mut tab.panes[geo.index];
             pane.cursor_settings = self.app.cursor_settings;
             pane.font_settings = self.app.font_settings.clone();
+            let connection = pane.rex_connection_status();
             window.with_content_mask(
                 Some(ContentMask {
                     bounds: geo.terminal,
@@ -1834,7 +1835,7 @@ impl TerminalUi {
                         pane,
                         geo.terminal,
                         self.cell,
-                        focused && self.focused,
+                        focused && self.focused && connection.as_ref().is_none_or(|state| state.connected()),
                         theme,
                         self.hover
                             .as_ref()
@@ -1843,6 +1844,9 @@ impl TerminalUi {
                         window,
                         cx,
                     );
+                    if let Some(state) = connection.as_ref().filter(|state| !state.connected()) {
+                        paint_rex_status(pane, geo.terminal, theme, state, window, cx);
+                    }
                 },
             );
         }
@@ -1885,6 +1889,37 @@ impl TerminalUi {
                 cx.notify();
             }))
     }
+}
+
+// A connecting/restoring/disconnected pane retains its last VT frame; this
+// badge is painted above it and is independent of the optional status bar.
+fn paint_rex_status(
+    pane: &TerminalSession,
+    rect: Rect,
+    theme: ThemeMode,
+    state: &rex::ConnectionStatus,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let width = px(240.).min((rect.size.width - px(16.)).max(px(0.)));
+    let height = px(36.).min((rect.size.height - px(8.)).max(px(0.)));
+    if width <= px(20.) || height <= px(8.) {
+        return;
+    }
+    let center = rect.center();
+    let card = Bounds::new(point(center.x - width * 0.5, center.y - height * 0.5), size(width, height));
+    window.paint_quad(fill(card, theme.surface()));
+    window.paint_quad(gpui::outline(card, theme.accent(), gpui::BorderStyle::Solid));
+    paint_text(
+        &pane.font_settings,
+        state.label(),
+        point(card.left() + px(10.), card.top()),
+        height,
+        theme.foreground(),
+        Some(width - px(20.)),
+        window,
+        cx,
+    );
 }
 
 fn text_run(text: &str, color: Rgba) -> TextRun {
@@ -3173,8 +3208,10 @@ impl Render for TerminalUi {
                     ),
             );
         }
-        let status = self.app.tabs[self.app.active].focused().status.clone();
-        let footer = div()
+        let session = self.app.tabs[self.app.active].focused();
+        let status = session.status.clone();
+        let rex_status = session.rex_connection_status();
+        let mut footer = div()
             .flex()
             .items_center()
             .h(px(24.))
@@ -3184,8 +3221,15 @@ impl Render for TerminalUi {
             .bg(theme.surface())
             .border_t_1()
             .border_color(theme.border())
-            .child(self.button("paste", tr("Paste"), cx, |this, _, _| this.session().paste()))
-            .child(div().overflow_hidden().text_ellipsis().child(status));
+            .child(self.button("paste", tr("Paste"), cx, |this, _, _| this.session().paste()));
+        if let Some(state) = rex_status {
+            footer = footer.child(div().flex_shrink_0().text_color(if state.connected() { theme.foreground() } else { theme.accent() }).child(state.label()));
+            let detail = state.detail();
+            if !detail.is_empty() {
+                footer = footer.child(div().min_w_0().overflow_hidden().text_ellipsis().child(detail));
+            }
+        }
+        let footer = footer.child(div().min_w_0().overflow_hidden().text_ellipsis().child(status));
         let right = div()
             .flex_1()
             .min_w_0()

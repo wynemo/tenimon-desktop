@@ -7,18 +7,19 @@ mod inspect;
 pub mod snapshot;
 pub use inspect::{BlockState, Inspection, Preview};
 
-use super::wake_ui;
+use super::{Repaint, wake_ui};
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use futures_util::{SinkExt, StreamExt};
 use portable_pty::PtySize;
 use serde_json::{Value, json};
 use std::{
+    collections::VecDeque,
     io::{self, Write},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, atomic::Ordering},
     time::{Duration, Instant},
 };
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, watch, Notify};
 use tokio_tungstenite::tungstenite::Message;
 
 const CONTROL: &str = "rex.control.v1";
@@ -504,28 +505,150 @@ pub enum Output {
     Bytes(Vec<u8>),
     Resize(PtySize),
     Status(String),
-    Ready { generation: u64, restored: bool },
+    Ready { generation: u64 },
 }
+
+/// Transport health is separate from the last input/paste notice. In particular,
+/// a full command queue is not a disconnected transport.
+#[derive(Clone, Debug)]
+pub enum ConnectionStatus {
+    Connecting,
+    Restoring,
+    Reconnecting { delay_secs: Option<u64>, reason: String },
+    Ready { generation: u64 },
+    Disconnected(String),
+    Detached,
+}
+impl ConnectionStatus {
+    pub fn connected(&self) -> bool {
+        matches!(self, Self::Ready { .. })
+    }
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Connecting => "Rex · Connecting…",
+            Self::Restoring => "Rex · Restoring…",
+            Self::Reconnecting { .. } => "Rex · Reconnecting…",
+            Self::Ready { .. } => "Rex · Connected",
+            Self::Disconnected(_) => "Rex · Disconnected",
+            Self::Detached => "Rex · Detached",
+        }
+    }
+    pub fn detail(&self) -> String {
+        match self {
+            Self::Reconnecting { delay_secs, reason } => match delay_secs {
+                Some(delay) => format!("Retry in {delay}s: {reason}"),
+                None => reason.clone(),
+            },
+            Self::Disconnected(reason) => reason.clone(),
+            _ => String::new(),
+        }
+    }
+}
+type ConnectionHealth = Arc<Mutex<ConnectionStatus>>;
+fn update_health(health: &ConnectionHealth, repaint: &Repaint, state: ConnectionStatus) {
+    *health.lock().unwrap() = state;
+    repaint.store(true, Ordering::Release);
+    wake_ui();
+}
+
 enum Command {
     Input(String),
     Event(Value),
+    Motion(Value),
 }
-// A new bounded input queue belongs to each transport generation. Input
-// accepted by an old queue can never reach a replacement connection.
-type InputGate = Arc<Mutex<Option<(u64, mpsc::Sender<Command>)>>>;
+const MAX_COMMANDS: usize = 128;
+const MAX_BATCH_BYTES: usize = 32 * 1024;
+
+/// A bounded queue per transport generation. Adjacent text is written once;
+/// adjacent pointer motions for the same button/modifiers retain only the
+/// latest position. A press/release, wheel, paste, focus or key is a barrier
+/// and is never coalesced away or reordered. No extra RTT for the first key.
+#[derive(Default)]
+struct QueueState {
+    pending: VecDeque<Command>,
+    last_motion: Option<Value>,
+}
+#[derive(Default)]
+struct CommandQueue {
+    state: Mutex<QueueState>,
+    wake: Notify,
+}
+impl CommandQueue {
+    fn push(&self, cmd: Command) -> io::Result<()> {
+        let mut state = self.state.lock().unwrap();
+        if let Command::Motion(event) = &cmd {
+            if state.last_motion.as_ref() == Some(event) {
+                return Ok(());
+            }
+            if let Some(Command::Motion(previous)) = state.pending.back_mut() {
+                if previous["payload"]["button"] == event["payload"]["button"]
+                    && previous["payload"]["mods"] == event["payload"]["mods"] {
+                    *previous = event.clone();
+                    state.last_motion = Some(event.clone());
+                    return Ok(());
+                }
+            }
+            if state.pending.len() >= MAX_COMMANDS {
+                // Motion is best effort; don't occupy capacity needed by
+                // reliable events or report a network outage.
+                return Ok(());
+            }
+            state.last_motion = Some(event.clone());
+        } else {
+            state.last_motion = None;
+            if let Command::Input(text) = &cmd {
+                if let Some(Command::Input(previous)) = state.pending.back_mut() {
+                    if previous.len().saturating_add(text.len()) <= MAX_BATCH_BYTES {
+                        previous.push_str(text);
+                        return Ok(());
+                    }
+                }
+            }
+            if state.pending.len() >= MAX_COMMANDS {
+                // Evict only non-critical motion, never a key/click/paste.
+                if let Some(index) = state.pending.iter().position(|c| matches!(c, Command::Motion(_))) {
+                    state.pending.remove(index);
+                } else {
+                    return Err(io::Error::other("Rex input queue full: input not sent"));
+                }
+            }
+        }
+        state.pending.push_back(cmd);
+        drop(state);
+        self.wake.notify_one();
+        Ok(())
+    }
+
+    async fn recv(&self) -> Command {
+        loop {
+            let notified = self.wake.notified();
+            if let Some(cmd) = self.state.lock().unwrap().pending.pop_front() {
+                return cmd;
+            }
+            notified.await;
+        }
+    }
+}
+// An old queue can never reach a replacement socket.
+type InputGate = Arc<Mutex<Option<(u64, Arc<CommandQueue>)>>>;
 
 pub struct Client {
     commands: InputGate,
     ready_generation: Option<u64>,
+    health: ConnectionHealth,
+    repaint: Arc<Repaint>,
     desired: watch::Sender<PtySize>,
     stop: watch::Sender<bool>,
     pub title: String,
     pub endpoint: Endpoint,
 }
 impl Client {
-    pub fn start(target: Target, size: PtySize) -> (Self, mpsc::Receiver<Output>) {
+    pub fn start(target: Target, size: PtySize, repaint: Arc<Repaint>) -> (Self, mpsc::Receiver<Output>) {
         let commands: InputGate = Arc::new(Mutex::new(None));
         let worker_commands = commands.clone();
+        let health = Arc::new(Mutex::new(ConnectionStatus::Connecting));
+        let worker_health = health.clone();
+        let worker_repaint = repaint.clone();
         let (desired, resize) = watch::channel(size);
         let (stop, shutdown) = watch::channel(false);
         let (out, reader) = mpsc::channel(32);
@@ -533,18 +656,19 @@ impl Client {
         let endpoint = target.endpoint.clone();
         std::thread::spawn(move || {
             let result = runtime()
-                .and_then(|rt| rt.block_on(run(target, worker_commands, resize, shutdown, out.clone())));
-            let message = match result {
-                Ok(()) => "Rex detached".to_owned(),
-                Err(e) => format!("Rex disconnected: {e:#}"),
+                .and_then(|rt| rt.block_on(run(target, worker_commands, resize, shutdown, out, &worker_health, &worker_repaint)));
+            let state = match result {
+                Ok(()) => ConnectionStatus::Detached,
+                Err(e) => ConnectionStatus::Disconnected(format!("{e:#}")),
             };
-            let _ = out.blocking_send(Output::Status(message));
-            wake_ui();
+            update_health(&worker_health, &worker_repaint, state);
         });
         (
             Self {
                 commands,
                 ready_generation: None,
+                health,
+                repaint,
                 desired,
                 stop,
                 title,
@@ -555,18 +679,34 @@ impl Client {
     }
     pub fn mark_ready(&mut self, generation: u64) {
         self.ready_generation = Some(generation);
+        self.repaint.store(true, Ordering::Release);
+        wake_ui();
+    }
+    pub fn connection_status(&self) -> ConnectionStatus {
+        let state = self.health.lock().unwrap().clone();
+        if let ConnectionStatus::Ready { generation } = state {
+            // The input gate is open only after this generation has restored
+            // its snapshot on the UI thread. Never report an obsolete Ready.
+            match (self.commands.lock().unwrap().as_ref().map(|(id, _)| *id), self.ready_generation) {
+                (Some(id), Some(ready)) if id == generation && id == ready => state,
+                (Some(id), _) if id == generation => ConnectionStatus::Restoring,
+                _ => ConnectionStatus::Reconnecting { delay_secs: None, reason: String::new() },
+            }
+        } else {
+            state
+        }
     }
     pub fn generation(&self) -> Option<u64> {
         let gate = self.commands.lock().unwrap();
-        gate.as_ref().and_then(|(generation, sender)| {
-            (self.ready_generation == Some(*generation) && !sender.is_closed()).then_some(*generation)
+        gate.as_ref().and_then(|(generation, _)| {
+            (self.ready_generation == Some(*generation)).then_some(*generation)
         })
     }
     fn enqueue(&self, cmd: Command) -> io::Result<()> {
         let gate = self.commands.lock().unwrap();
-        let (_, sender) = gate.as_ref().filter(|(generation, _)| self.ready_generation == Some(*generation))
-            .ok_or_else(|| io::Error::other("Rex reconnecting: input not sent"))?;
-        sender.try_send(cmd).map_err(|_| io::Error::other("Rex input not sent (connection closed or input queue full)"))
+        let (_, queue) = gate.as_ref().filter(|(generation, _)| self.ready_generation == Some(*generation))
+            .ok_or_else(|| io::Error::other("Rex not ready: input not sent"))?;
+        queue.push(cmd)
     }
     pub fn resize(&self, size: PtySize) {
         self.desired.send_if_modified(|cur| {
@@ -584,6 +724,7 @@ impl Client {
     pub fn close(&self) {
         *self.commands.lock().unwrap() = None;
         let _ = self.stop.send(true);
+        update_health(&self.health, &self.repaint, ConnectionStatus::Detached);
     }
     pub fn focus(&self, focused: bool) -> io::Result<()> {
         self.enqueue(Command::Event(
@@ -645,7 +786,11 @@ impl Client {
             }
             json!({"type":"mouse","payload":payload})
         };
-        self.enqueue(Command::Event(event))
+        if code & 64 == 0 && code & 32 != 0 && end != b'm' {
+            self.enqueue(Command::Motion(event))
+        } else {
+            self.enqueue(Command::Event(event))
+        }
     }
 }
 impl Drop for Client {
@@ -689,18 +834,19 @@ async fn run(
     mut resize: watch::Receiver<PtySize>,
     mut shutdown: watch::Receiver<bool>,
     out: mpsc::Sender<Output>,
+    health: &ConnectionHealth,
+    repaint: &Repaint,
 ) -> Result<()> {
     let mut generation = 0u64;
     let mut claimed = false;
     let mut delay = Duration::from_secs(1);
-    send(&out, Output::Status("Rex connecting…".into())).await?;
     loop {
         if *shutdown.borrow() || out.is_closed() {
             return Ok(());
         }
         generation += 1;
         let started = Instant::now();
-        let result = connect_once(&target, &commands, &mut resize, &mut shutdown, &out, generation, &mut claimed).await;
+        let result = connect_once(&target, &commands, &mut resize, &mut shutdown, &out, generation, &mut claimed, health, repaint).await;
         // The entire previous control/data future is now dropped, including
         // its receiver, partial RPC and VT frame. Discard all queued commands.
         *commands.lock().unwrap() = None;
@@ -718,14 +864,19 @@ async fn run(
             delay = Duration::from_secs(1);
         }
         tracing::warn!(endpoint=%target.endpoint, error=%format!("{error:#}"), retry_s=delay.as_secs(), "Rex reconnecting");
-        send(&out, Output::Status(format!(
-            "Rex reconnecting in {}s: {error:#} (input not replayed)", delay.as_secs()
-        ))).await?;
+        update_health(health, repaint, ConnectionStatus::Reconnecting {
+            delay_secs: Some(delay.as_secs()),
+            reason: format!("{error:#} (input not replayed)"),
+        });
         tokio::select! {
             _ = shutdown.changed() => return Ok(()),
             _ = out.closed() => return Ok(()),
             _ = tokio::time::sleep(delay) => {}
         }
+        update_health(health, repaint, ConnectionStatus::Reconnecting {
+            delay_secs: None,
+            reason: "Connecting again; input is not replayed".into(),
+        });
         delay = (delay * 2).min(Duration::from_secs(30));
     }
 }
@@ -738,6 +889,8 @@ async fn connect_once(
     out: &mpsc::Sender<Output>,
     generation: u64,
     claimed: &mut bool,
+    health: &ConnectionHealth,
+    repaint: &Repaint,
 ) -> Result<()> {
     if *shutdown.borrow() { return Ok(()); }
     let mut control = tokio::select! {
@@ -752,10 +905,18 @@ async fn connect_once(
         _ = out.closed() => Ok(()),
         result = async {
             control.call("session.attach", json!({"session_id":target.session})).await?;
-            attached(&mut control, target, commands, resize, out, generation, claimed).await
+            attached(&mut control, target, commands, resize, out, generation, claimed, health, repaint).await
         } => result,
     };
     *commands.lock().unwrap() = None;
+    if let Err(error) = &result {
+        let state = if permanent(error) {
+            ConnectionStatus::Disconnected(format!("{error:#}"))
+        } else {
+            ConnectionStatus::Reconnecting { delay_secs: None, reason: format!("{error:#}") }
+        };
+        update_health(health, repaint, state);
+    }
     // Do not send another RPC after a timed-out request. A bounded close
     // releases this transport; a new connection obtains a fresh data ticket.
     let _ = tokio::time::timeout(Duration::from_secs(1), control.ws.close(None)).await;
@@ -792,7 +953,10 @@ async fn attached(
     out: &mpsc::Sender<Output>,
     generation: u64,
     claimed: &mut bool,
+    health: &ConnectionHealth,
+    repaint: &Repaint,
 ) -> Result<()> {
+    update_health(health, repaint, ConnectionStatus::Restoring);
     let (mut data, nonce) = open_data(control, target).await?;
     let mut framer = snapshot::Framer::default();
     let (snapshot, tail) = tokio::time::timeout(Duration::from_secs(30), async {
@@ -806,7 +970,7 @@ async fn attached(
     let mut parser = Metadata::new(nonce);
     parser.feed(&tail, out).await?;
 
-    let (sender, mut rx) = mpsc::channel(128);
+    let queue = Arc::new(CommandQueue::default());
     // Both loops are futures owned by this attempt, not detached tasks.
     // If either fails, the other is cancelled before another snapshot arrives.
     let control_loop = async {
@@ -817,8 +981,9 @@ async fn attached(
         control.call("session.own_block", json!({"session_id":target.session,"block_ids":[target.block],"mode":mode})).await?;
         let initial = *resize.borrow_and_update();
         resize_block(control, target, initial).await?;
-        *commands.lock().unwrap() = Some((generation, sender));
-        send(out, Output::Ready { generation, restored: generation > 1 }).await?;
+        *commands.lock().unwrap() = Some((generation, queue.clone()));
+        update_health(health, repaint, ConnectionStatus::Ready { generation });
+        send(out, Output::Ready { generation }).await?;
         let mut heartbeat = tokio::time::interval_at(tokio::time::Instant::now() + HEARTBEAT, HEARTBEAT);
         heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
@@ -833,11 +998,10 @@ async fn attached(
                     let size = *resize.borrow_and_update();
                     resize_block(control, target, size).await?;
                 }
-                command = rx.recv() => {
-                    let Some(command) = command else { return Ok(()) };
+                command = queue.recv() => {
                     let result = match command {
                         Command::Input(text) => control.call("com.superlogical.terminal.write", json!({"session_id":target.session,"block_id":target.block,"args":{"data":text}})).await,
-                        Command::Event(event) => control.call("block.event", json!({"session_id":target.session,"block_id":target.block,"event":event})).await,
+                        Command::Event(event) | Command::Motion(event) => control.call("block.event", json!({"session_id":target.session,"block_id":target.block,"event":event})).await,
                     };
                     if let Err(error) = result {
                         // A negative RPC response is not a disconnected socket.
@@ -915,12 +1079,19 @@ impl Metadata {
         }
     }
     async fn feed(&mut self, bytes: &[u8], tx: &mpsc::Sender<Output>) -> Result<()> {
-        for part in self.parts(bytes)? {
-            send(tx, part).await?;
+        // Large WebSocket frames must not become a single unbounded unit of
+        // UI parser work. Metadata and VT both retain their streaming state.
+        for chunk in bytes.chunks(16 * 1024) {
+            for part in self.parts(chunk)? {
+                send(tx, part).await?;
+            }
         }
         Ok(())
     }
     fn parts(&mut self, bytes: &[u8]) -> Result<Vec<Output>> {
+        if self.pending.is_empty() && self.record.is_none() && !bytes.contains(&0x1b) {
+            return Ok(if bytes.is_empty() { Vec::new() } else { vec![Output::Bytes(bytes.to_vec())] });
+        }
         let mut output = Vec::new();
         let mut plain = Vec::new();
         for &b in bytes {

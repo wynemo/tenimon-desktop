@@ -272,8 +272,9 @@ impl TerminalSession {
         let mut shell_title = None;
         #[cfg(unix)]
         let mut session_shell = settings::default_shell();
+        let repaint = Arc::new(Repaint::new());
         let rex_connection = rex_target.map(|target| {
-            let (client, reader) = rex::Client::start(target, initial_size);
+            let (client, reader) = rex::Client::start(target, initial_size, repaint.clone());
             (TerminalTransport::Rex(client), TerminalReader::Rex(reader))
         });
 
@@ -347,7 +348,6 @@ impl TerminalSession {
             )
         };
         let (tx, output) = mpsc::sync_channel(64);
-        let repaint = Arc::new(Repaint::new());
         let output_repaint = repaint.clone();
         std::thread::spawn(move || {
             if let TerminalReader::Rex(ref mut input) = reader {
@@ -462,6 +462,12 @@ impl TerminalSession {
             size,
         })
     }
+    fn rex_connection_status(&self) -> Option<rex::ConnectionStatus> {
+        match &self.transport {
+            TerminalTransport::Rex(client) => Some(client.connection_status()),
+            _ => None,
+        }
+    }
     fn send_input(&mut self, bytes: &[u8]) -> std::io::Result<()> {
         let writer: &mut dyn Write = match &mut self.transport {
             TerminalTransport::Pty { writer, .. } => writer,
@@ -575,9 +581,15 @@ impl TerminalSession {
     }
 
     fn write(&mut self, bytes: &[u8]) {
-        if let Err(error) = self.send_input(bytes) {
-            tracing::error!(%error, "PTY write failed");
-            self.status = error.to_string();
+        match self.send_input(bytes) {
+            Err(error) => {
+                tracing::error!(%error, "PTY write failed");
+                self.status = error.to_string();
+            }
+            Ok(()) if self.is_rex() && (self.status.starts_with("Rex input queue full") || self.status.starts_with("Rex not ready")) => {
+                self.status.clear();
+            }
+            Ok(()) => {}
         }
     }
     #[cfg(not(target_os = "linux"))]
@@ -662,7 +674,7 @@ impl TerminalSession {
         if let TerminalTransport::Rex(client) = &self.transport {
             self.paste_rex_generation = client.generation();
             if self.paste_rex_generation.is_none() {
-                self.status = "Rex reconnecting: paste not sent".into();
+                self.status = "Rex not ready: paste not sent".into();
                 return;
             }
         }
@@ -876,7 +888,15 @@ impl TerminalSession {
             wake_ui();
         }
         self.graphics.advance(&mut self.parser, &mut self.term);
+        // With a busy remote data stream, yield the UI to the next frame
+        // instead of parsing up to 128 large output chunks in one tick.
+        let rex_deadline = self.is_rex().then(|| Instant::now() + Duration::from_millis(8));
         for batch in 0..128 {
+            if batch > 0 && rex_deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                self.repaint.store(true, Ordering::Release);
+                wake_ui();
+                break;
+            }
             if self.graphics.busy() {
                 break;
             }
@@ -920,8 +940,8 @@ impl TerminalSession {
                             });
                         self.reported_directory = Some(if self.is_remote_rex() { None } else { cwd });
                         self.status = if snapshot.skipped_images {
-                            "Rex restoring (existing snapshot images are not imported)".into()
-                        } else { "Rex restoring".into() };
+                            "Existing snapshot images are not imported".into()
+                        } else { String::new() };
                         self.mouse_modes.observe(&snapshot.continuation);
                         self.graphics.feed(&snapshot.continuation);
                         self.graphics.advance(&mut self.parser, &mut self.term);
@@ -931,13 +951,11 @@ impl TerminalSession {
                         self.term.resize(self.size);
                     }
                     rex::Output::Status(status) => self.status = status,
-                    rex::Output::Ready { generation, restored } => {
+                    rex::Output::Ready { generation } => {
                         if let TerminalTransport::Rex(client) = &mut self.transport {
                             client.mark_ready(generation);
-                            if client.generation().is_some() {
-                                let images = self.status.contains("existing snapshot images");
-                                self.status = format!("Rex {}{}", if restored { "reconnected" } else { "attached" },
-                                    if images { " (existing snapshot images are not imported)" } else { "" });
+                            if client.generation().is_some() && self.status.starts_with("Rex not ready") {
+                                self.status.clear();
                             }
                         }
                     }
@@ -1675,8 +1693,7 @@ impl TerminalApp {
         args.share_connect = None;
         args.shell = None;
         match TerminalSession::new_impl(&args, None, None, &self.shell_settings, Some(target)) {
-            Ok(mut session) => {
-                session.status = "Connecting to Rex…".into();
+            Ok(session) => {
                 let workspace = self.tabs.get(self.active).map_or(1, |tab| tab.workspace);
                 let mut tab = TerminalTab::new(session);
                 tab.workspace = workspace;

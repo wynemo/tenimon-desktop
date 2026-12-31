@@ -635,6 +635,7 @@ impl TerminalSession {
         }
         paint_graphics(&graphics, rect, true, ui);
         if focused
+            && self.rex_connection_status().as_ref().is_none_or(|state| state.connected())
             && offset == 0
             && self.term.mode().contains(TermMode::SHOW_CURSOR)
             && self.cursor_settings.blinking
@@ -647,6 +648,7 @@ impl TerminalSession {
             || !self.cursor_settings.blinking
             || self.cursor_blink_started.elapsed().as_millis() % 1000 < 500;
         if focused
+            && self.rex_connection_status().as_ref().is_none_or(|state| state.connected())
             && offset == 0
             && self.term.mode().contains(TermMode::SHOW_CURSOR)
             && blink_visible
@@ -719,6 +721,15 @@ impl TerminalSession {
                 theme.background(),
             );
             ui.painter().galley(cursor_pos, galley, theme.foreground());
+        }
+        if let Some(state) = self.rex_connection_status().filter(|state| !state.connected()) {
+            let card = Rect::from_center_size(
+                rect.center(), Vec2::new(240.0_f32.min(rect.width()), 36.0_f32.min(rect.height())),
+            );
+            ui.painter().rect_filled(card, 3.0, theme.surface());
+            ui.painter().rect_stroke(card, 3.0, (1.0, theme.accent()), egui::StrokeKind::Inside);
+            ui.painter().text(card.center(), egui::Align2::CENTER_CENTER, state.label(),
+                FontId::proportional(14.0), theme.foreground());
         }
     }
 }
@@ -1781,6 +1792,11 @@ impl eframe::App for TerminalApp {
                 ui.horizontal(|ui| {
                     if ui.button(tr("Paste")).clicked() {
                         session.paste();
+                    }
+                    if let Some(state) = session.rex_connection_status() {
+                        ui.colored_label(if state.connected() { self.theme.foreground() } else { self.theme.accent() }, state.label());
+                        let detail = state.detail();
+                        if !detail.is_empty() { ui.label(detail); }
                     }
                     ui.label(&session.status);
                 });
